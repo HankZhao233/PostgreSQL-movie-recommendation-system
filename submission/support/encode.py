@@ -4,6 +4,7 @@ from pathlib import Path
 os.environ['HF_HUB_OFFLINE']='1'
 os.environ['TOKENIZERS_PARALLELISM']='false'
 import torch, transformers
+from nlq.film_device import select_device
 from torch.nn import functional as F
 from transformers import AutoModel, AutoTokenizer
 MODEL='sentence-transformers/all-mpnet-base-v2'
@@ -48,5 +49,5 @@ def run(device):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--device',default='cuda' if torch.cuda.is_available() else 'cpu',choices=['cuda','cpu'])
-    run(p.parse_args().device)
+    p.add_argument('--device',choices=['auto','cuda','mps','cpu'])
+    run(select_device(p.parse_args().device))

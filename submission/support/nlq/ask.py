@@ -1,4 +1,4 @@
-"""Windows CLI for the local, closed-domain FilmDB model. No question templates are loaded."""
+"""Cross-platform CLI for the local, closed-domain FilmDB model. No question templates are loaded."""
 import argparse, csv, json, subprocess, sys
 from pathlib import Path
 
@@ -51,9 +51,11 @@ def main():
     if mode!='qkb':
         with (OUT/'qa4-demo-in.csv').open('w',encoding='utf8',newline='') as f:
             csv.writer(f).writerows([i,q,mode,tau,*pred.get(i,(None,None))] for i,q in items)
-    # Only fixed paths go to cmd.exe. User text travels through CSV into a temp table.
+    # Only fixed paths go to the launcher. User text travels through CSV into a temp table.
     script={'qkb':'nlq/knowledge_demo.psql','qwen4checked':'nlq/qwen4_checked.psql'}.get(mode,'nlq/demo.psql')
-    run=subprocess.run([str(ROOT/'pg/open.cmd'),'-Files',script],cwd=ROOT,
+    launcher=([str(ROOT/'pg/open.cmd'),'-Files'] if sys.platform=='win32'
+              else ['bash',str(ROOT/'pg/open.sh')])
+    run=subprocess.run([*launcher,script],cwd=ROOT,
                        stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
     if run.returncode:
         sys.exit(run.stdout.decode('utf8','replace')[-1800:])

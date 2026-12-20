@@ -3,6 +3,7 @@ from pathlib import Path
 from collections import Counter
 import csv, math, random, re, sys, time, json, hashlib
 import torch
+from film_device import select_device
 from torch import nn
 import torch.nn.functional as F
 
@@ -85,7 +86,7 @@ class Net(nn.Module):
 def fname(a,s):return HOME/'weights'/f'{a}-{s}.pt'
 def train():
     torch.backends.cuda.matmul.allow_tf32=False
-    dev='cuda' if torch.cuda.is_available() else 'cpu'
+    dev=select_device()
     data=corpus()
     overlap={clean(c[-1]) for c in cases()} & {x for x,y in data}
     # Deduplicate by normalized text before any optimization. Never use evaluation labels.
@@ -125,14 +126,15 @@ def train():
 @torch.inference_mode()
 def predict(items,architectures=ARCH,details=True):
     info=json.loads((HOME/'weights/model.json').read_text(encoding='utf8'))
-    tokens=encode([q for i,q in items],info['vocab'],'cpu')
+    device=select_device()
+    tokens=encode([q for i,q in items],info['vocab'],device)
     probs={}
     for arch in architectures:
         pp=[]
         for seed in SEEDS:
             m=Net(len(info['vocab'])+3,arch)
             m.load_state_dict(torch.load(fname(arch,seed),weights_only=True,map_location='cpu'))
-            y=m.eval()(tokens).softmax(-1)
+            y=m.to(device).eval()(tokens).softmax(-1).cpu()
             if details:probs[arch+str(seed)]=y
             pp.append(y)
         probs[arch]=torch.stack(pp).mean(0)

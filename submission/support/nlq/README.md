@@ -1,6 +1,6 @@
 # 第四部分实验手册
 
-在 Windows PowerShell 中一次执行一组。想对比小模型和 Qwen，做第 1、2 步即可。复核第 4.1 至 4.3 节，继续到第 5 步。第 6、7 步可选。第 8 步复核 Qwen4 原始成绩，第 9 步复核 SQL 校验后的成绩。
+macOS 请先按[启动说明](../../README.md#macos)配置环境，再从第 2 步开始。下文的 Windows PowerShell 命令请一次执行一组。想对比小模型和 Qwen，做第 1、2 步即可。复核第 4.1 至 4.3 节，继续到第 5 步。第 6、7 步可选。第 8 步复核 Qwen4 原始成绩，第 9 步复核 SQL 校验后的成绩。
 
 ## 1　进入实验目录
 
@@ -8,12 +8,12 @@
 Set-Location -LiteralPath .\support
 $env:PYTHONIOENCODING = 'utf-8'
 Get-Command psql.exe
-python -c "import torch; print(torch.__version__,torch.cuda.is_available())"
+python -B nlq/film_device.py
 ```
 
-本机使用 Python 3.14.7、PyTorch 2.15.0、PostgreSQL 18.6 和 pgvector 0.8.7。第二行设置输出编码。最后一行显示 False 也能推理。运行第 3 至 5 步中的 SQL 可直接使用预存分数，无需显卡和 PyTorch。
+本机使用 Python 3.14.7、PyTorch 2.15.0、PostgreSQL 18.6 和 pgvector 0.8.7。第二行设置输出编码。最后一行显示当前设备，自动选择顺序为 CUDA、Apple MPS、CPU。运行第 3 至 5 步中的 SQL 可直接使用预存分数，无需显卡和 PyTorch。
 
-命令会用 `pg/open.cmd` 启停本地实验库。请先用 `\q` 退出此前由这个目录打开的 psql。首次启动会导入数据，沿用原项目的 `..\assignment4\movie_vectors_mpnet768.csv` 和 `study/ml-latest-small.zip`。不要把新命令粘到 psql 窗口。实际运行结果写入 `support/out`。不要将数据库目录、密钥或日志作为报告附件。
+`ask.py` 在 Windows 上调用 `pg/open.cmd`，在 macOS 上调用 `bash pg/open.sh`。请先用 `\q` 退出此前由这个目录打开的 psql。首次启动会导入数据，沿用原项目的 `..\assignment4\movie_vectors_mpnet768.csv` 和 `study/ml-latest-small.zip`。不要把新命令粘到 psql 窗口。实际运行结果写入 `support/out`。不要将数据库目录、密钥或日志作为报告附件。
 
 ## 2　试一次从中文到结果的完整查询
 
@@ -28,7 +28,7 @@ python -B nlq/ask.py "2025年中国恐怖片，能列出名字吗" "2025年中�
 python -B nlq/ask.py --mode cue "冯小刚掌镜、葛优参演的片子能报下名字吗"
 ```
 
-第一条应当依次返回空数组和拒答。第二条用关键词判断同一句改写，观察为什么规则没有识别出列片名。演示入口默认读取 `nlq/policy.csv` 里的验证集选择，加载 3 份带位置模型权重，在 CPU 上计算平均概率。可指定 `--mode mean`、`set`、`pos`、`cue` 或 `hybrid`。前面三种分别表示字符均值、无位置和带位置模型。
+第一条应当依次返回空数组和拒答。第二条用关键词判断同一句改写，观察为什么规则没有识别出列片名。演示入口默认读取 `nlq/policy.csv` 里的验证集选择，加载 3 份带位置模型权重，计算三者的平均概率。可指定 `--mode mean`、`set`、`pos`、`cue` 或 `hybrid`。前面三种分别表示字符均值、无位置和带位置模型。
 
 这里只覆盖 `engine.sql` 中列出的固定国家、电影类型和人物角色。最多识别一个国家、一种类型、一位演员和一位导演。未识别的限定词可能被忽略。例如“巴西2020年的电影一共多少部”只提取了年份。不能据此将输出写成巴西影片数量。
 

@@ -8,6 +8,43 @@
 
 ## 快速验收
 
+### macOS
+
+在仓库根目录打开终端。首次运行需安装 Homebrew，并通过 Git LFS 拉取完整向量。若使用 GitHub 下载的 ZIP，建议先用 `git clone` 获取仓库。
+
+```bash
+brew install git-lfs postgresql@18 pgvector
+git lfs install --local
+git lfs pull
+cd submission/support
+bash pg/open.sh pg/quick_check.psql
+```
+
+看到 `PASS | FilmDB tasks 1-4` 即通过。启动器使用私有 Unix 套接字，不监听 TCP 端口。退出后自动关闭数据库，数据保留在 `out/private-postgres/unix-cluster/`。若提示缺少 vector，请检查 pgvector 是否装到了 PostgreSQL 18 对应的扩展目录。
+
+以下命令均在 `submission/support` 中执行。后文 Windows 命令中的 `.\pg\open.cmd -Files` 在 Mac 上换成 `bash pg/open.sh`，后面的脚本路径保持不变。进入 psql 后的 SQL 操作相同，输入 `\q` 退出再执行下一条终端命令。
+
+```bash
+bash pg/open.sh pg/try_recommend.sql
+bash pg/open.sh
+```
+
+**可选的中文查询**　使用随附的小模型权重，只需在 Python 虚拟环境中安装 PyTorch。
+
+```bash
+python3 -m venv ~/.venvs/filmdb
+source ~/.venvs/filmdb/bin/activate
+python -m pip install torch
+python -B nlq/film_device.py
+python -B nlq/ask.py "中国最早的一部电影"
+```
+
+小模型、Qwen3 主干和新增剧情的 MPNet 编码依次检测 CUDA、Apple MPS、CPU。若遇到不兼容的 MPS 算子，可在单次命令前加 `FILMDB_DEVICE=cpu`，例如 `FILMDB_DEVICE=cpu python -B nlq/ask.py "中国电影有多少部"`。Qwen3 另需安装 [Python 依赖](support/requirements.txt) 并按[模型手册](support/nlq/README.md)下载权重。Qwen4 的设备由外部推理服务管理。
+
+此入口用于随附数据的复现，不含 Windows 的 `-Raw`、`-ShowLogin` 及依赖 Windows 原始快照路径的实验。快速验收已在 Ubuntu 上通过，尚未在 macOS 实机验证。
+
+### Windows
+
 在 Windows 中安装 PostgreSQL 18 与 pgvector，把 PostgreSQL 的 bin 目录加入 PATH。在本说明所在目录打开 PowerShell，执行下列命令。请保留原目录结构，先在副本中运行。
 
 ```powershell

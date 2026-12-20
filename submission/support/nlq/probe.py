@@ -4,6 +4,7 @@ import os,sys,csv,json,time,hashlib
 os.environ['HF_HUB_OFFLINE']='1'
 os.environ['TRANSFORMERS_OFFLINE']='1'
 import torch,transformers
+from film_device import select_device, synchronize
 from torch import nn
 import torch.nn.functional as F
 from transformers import AutoModel,AutoTokenizer
@@ -12,17 +13,15 @@ from model import SEEDS,LABELS,clean
 
 HERE=Path(__file__).resolve().parent
 MODES=['qmean','qlast']
-def sync():
-    if torch.cuda.is_available():torch.cuda.synchronize()
 class Embedder:
     def __init__(self):
-        self.gpu=torch.cuda.is_available()
-        self.device='cuda' if self.gpu else 'cpu'
+        self.device=select_device()
+        self.gpu=self.device=='cuda'
         path=Path(os.environ.get('FILMDB_QWEN',str(BASE)))
         if not (path/'model.safetensors').exists():raise SystemExit('请先运行 python -B nlq/fetch_qwen.py')
         self.tok=AutoTokenizer.from_pretrained(path,local_files_only=True,trust_remote_code=False,padding_side='right')
         self.net=AutoModel.from_pretrained(path,local_files_only=True,trust_remote_code=False,
-                 use_safetensors=True,dtype=torch.bfloat16 if self.gpu else torch.float32).eval().to(self.device)
+                 use_safetensors=True,dtype=torch.bfloat16 if self.gpu and torch.cuda.is_bf16_supported() else torch.float32).eval().to(self.device)
         self.net.requires_grad_(False)
     @torch.no_grad()
     def embed(self,questions):
@@ -37,10 +36,10 @@ class Embedder:
                 'qlast':h[torch.arange(len(n),device=self.device),n-1].cpu()}
     def batches(self,questions):
         if self.gpu:torch.cuda.reset_peak_memory_stats()
-        sync()
+        synchronize(self.device)
         start=time.perf_counter()
         parts=[self.embed(questions[i:i+16]) for i in range(0,len(questions),16)]
-        sync()
+        synchronize(self.device)
         t=time.perf_counter()-start
         return {m:torch.cat([p[m] for p in parts]) for m in MODES},dict(n=len(questions),seconds=t,
             peak_mib=torch.cuda.max_memory_allocated()/2**20 if self.gpu else None)
@@ -68,8 +67,8 @@ def infer(x,model):
 def classify(items,modes,fit=False):
     start=time.perf_counter()
     enc=Embedder()
-    sync()
-    log={'model':MODEL,'rev':REV,'device':torch.cuda.get_device_name() if enc.gpu else 'cpu',
+    synchronize(enc.device)
+    log={'model':MODEL,'rev':REV,'device':torch.cuda.get_device_name() if enc.gpu else enc.device,
         'transformers':transformers.__version__,'load_seconds':time.perf_counter()-start,'torch':str(torch.__version__),
         'dtype':str(enc.net.dtype),'batch_size':16,'seeds':SEEDS}
     if fit:

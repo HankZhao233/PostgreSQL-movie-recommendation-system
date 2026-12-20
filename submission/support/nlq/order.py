@@ -1,6 +1,7 @@
 """Secondary paired diagnostic. Does not replace deployed weights or change selection."""
 import itertools, json, csv, random
 import torch
+from film_device import select_device
 import torch.nn.functional as F
 from model import HOME, LABELS, SEEDS, Net, clean, cases, corpus, fname, encode
 from reference import slots, answer, dump
@@ -14,7 +15,7 @@ def pairs(prefixes,forms):
 
 def experiment():
     torch.backends.cuda.matmul.allow_tf32=False
-    device='cuda' if torch.cuda.is_available() else 'cpu'
+    device=select_device()
     vocab=json.loads((HOME/'weights/model.json').read_text(encoding='utf8'))['vocab']
     topics=['动作','科幻','喜剧','剧情','犯罪','爱情','动画','恐怖','冒险','纪录','战争','奇幻']
     paired=[(clean(q),LABELS.index(y)) for p in pairs(topics,

@@ -4,6 +4,7 @@ import os,csv,time,sys,json
 os.environ['HF_HUB_OFFLINE']='1'
 os.environ['TRANSFORMERS_OFFLINE']='1'
 import torch,transformers
+from film_device import select_device, synchronize
 from transformers import AutoTokenizer,AutoModelForCausalLM
 from fetch_qwen import BASE,MODEL,REV
 from model import LABELS
@@ -22,19 +23,17 @@ def question(q,k):
     if k>=0:
         text+='\n示例\n'+'\n'.join(q0+' → '+letter(i) for i,q0 in enumerate(EXAMPLES))
     return text+'\n问句：'+q+'\n答案：'
-def sync():
-    if torch.cuda.is_available():torch.cuda.synchronize()
 @torch.inference_mode()
 def classify(items,modes=MODES):
-    gpu=torch.cuda.is_available()
-    device='cuda' if gpu else 'cpu'
+    device=select_device()
+    gpu=device=='cuda'
     path=Path(os.environ.get('FILMDB_QWEN',str(BASE)))
     if not (path/'model.safetensors').exists():raise SystemExit('请先运行 python -B nlq/fetch_qwen.py')
     start=time.perf_counter()
     tok=AutoTokenizer.from_pretrained(path,local_files_only=True,trust_remote_code=False,padding_side='left')
     model=AutoModelForCausalLM.from_pretrained(path,local_files_only=True,trust_remote_code=False,
-       use_safetensors=True,dtype=torch.bfloat16 if gpu else torch.float32).eval().to(device)
-    sync()
+       use_safetensors=True,dtype=torch.bfloat16 if gpu and torch.cuda.is_bf16_supported() else torch.float32).eval().to(device)
+    synchronize(device)
     letters=[tok.encode(c,add_special_tokens=False) for c in 'ABCDEFGH']
     assert all(len(x)==1 for x in letters)
     ids=[x[0] for x in letters]
@@ -50,14 +49,14 @@ def classify(items,modes=MODES):
         p=out[:,ids].softmax(-1)
         return p.roll(-max(k,0),-1).cpu(),xx.input_ids.shape[-1]
     forward(items[:min(16,len(items))],0)
-    sync()
+    synchronize(device)
     preds={}
     steps=([-1] if 'qzero' in modes else [])+(list(range(8)) if 'qvote' in modes else [0] if 'qfew' in modes else [])
     for k in steps:
         if gpu:torch.cuda.reset_peak_memory_stats()
         begin=time.perf_counter()
         batch=[forward(items[i:i+16],k) for i in range(0,len(items),16)]
-        sync()
+        synchronize(device)
         preds[k]=torch.cat([p for p,n in batch])
         log['runs'][str(k)]={'seconds':time.perf_counter()-begin,'max_tokens':max(n for p,n in batch),
                               'peak_mib':torch.cuda.max_memory_allocated()/2**20 if gpu else None}
