@@ -1,0 +1,3 @@
+method,pairs,both_correct,positive_first,negative_first
+qwen4,24,22,24,22
+qwen4few,24,21,22,23

@@ -1,0 +1,15 @@
+-- 只跑到选参。中断后在同一轮重新执行本文件。
+\set ON_ERROR_STOP on
+SELECT to_regclass('lab.cohort') IS NULL AS need_split \gset
+\if :need_split
+  \ir 05_split.sql
+\endif
+SELECT to_regclass('lab.grid') IS NULL AS need_validation \gset
+\if :need_validation
+  \ir 05_engine.sql
+  \ir 05_search.sql
+  \ir 05_lock.sql
+\else
+  SELECT signal,a,l,b,macro_ndcg,known_low FROM lab.winners ORDER BY signal;
+\endif
+\echo 'Write down the choices and predictions before running pg/review.psql.'

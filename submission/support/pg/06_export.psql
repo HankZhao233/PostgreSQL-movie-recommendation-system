@@ -1,0 +1,6 @@
+-- 在 runs/编号 目录启动的 psql 中执行。再次执行会覆盖本轮同名 CSV。
+\copy (SELECT * FROM lab.grid ORDER BY signal,place) TO 'out/sql-grid.csv' CSV HEADER
+\copy (SELECT * FROM lab.methods ORDER BY task,method) TO 'out/sql-methods.csv' CSV HEADER
+\copy (SELECT * FROM lab.effects ORDER BY task,first_method,second_method,segment) TO 'out/sql-effects.csv' CSV HEADER
+\copy (SELECT * FROM lab.decision ORDER BY task) TO 'out/sql-decision.csv' CSV HEADER
+\copy (SELECT win,t.task,signal,a,l,b,uid,array_to_string(slate,',') AS ids,ndcg,hits,low,relevant FROM (TABLE lab.dev UNION ALL TABLE lab.review) t JOIN lab.param p USING(pid) ORDER BY win,signal,a,l,b,uid) TO 'out/sql-slates.csv' CSV HEADER

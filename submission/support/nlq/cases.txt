@@ -1,0 +1,128 @@
+# 批次 | 目标操作 | 国家 类型 年份 演员 导演 前N (均可省略) | 问句
+# CN US JP KR UK FR IN DE HK IT ES ; ex: a葛优 d冯小刚 k3 ; .. 是闭区间
+base|first|CN|中国最早的一部电影
+base|list|a葛优 d冯小刚|葛优在冯小刚导演的哪些电影里出演过
+base|last|CN|中国最新的电影有哪些
+base|list|2025 CN Animation|2025年的中国动画电影有哪些
+base|count|2024..2025 CN|2024年至2025年中国电影有多少部
+base|list|d冯小刚|冯小刚导演的电影有哪些
+base|list|a葛优|葛优出演的电影有哪些
+base|year|2024..2025 CN|按年份统计2024年至2025年中国电影数量
+base|genre|2025 CN|按类型统计2025年中国电影数量
+base|list|2025 CN Comedy|2025年中国的喜剧电影有哪些
+base|count|2012 US Science_Fiction|2012年美国科幻电影有多少部
+base|country|2017 k5|按国家统计2017年电影数量前5名
+base|list|2010..2015 d冯小刚|2010年至2015年冯小刚导演的电影有哪些
+base|count|..1999 CN Drama|2000年以前中国剧情电影有多少部
+dev|list|2009 KR|帮我找出韩国在2009年出的片子
+dev|list|a葛优|能把葛优演过的片名列出来吗
+dev|list|2012 JP Animation|日本的2012年动画片都有哪些
+dev|list|d张艺谋|张艺谋执导过哪些作品
+dev|list|2016 FR Comedy|列个法国喜剧片单，只看2016年
+dev|count|CN 2014|中国的片子在2014年有几部呢
+dev|count|2007..2012 US Action|数一数从2007到2012年美国动作片的部数
+dev|count|a刘德华|刘德华一共演过多少部电影
+dev|count|JP Romance|日本的爱情片总计多少
+dev|count|2016 IN|印度2016年出了几部片
+dev|first|UK|英国片中第一部是哪部
+dev|first|CN Comedy|最先上映的中国喜剧叫什么
+dev|first|a成龙|成龙出演的电影里哪部最早
+dev|first|2010..2016 DE Drama|2010到2016年间最早的德国剧情片
+dev|first|FR|法国影片按年份往前找，最早的是哪部
+dev|last|JP|最近上映的日本影片叫什么
+dev|last|2010..2015 KR|2010到2015年韩国片里最后上映的
+dev|last|a葛优|葛优演过的作品里最新一部
+dev|last|UK Crime|英国犯罪片中最新的是哪部呢
+dev|last|CN Animation|中国动画电影里年代最晚的有哪些
+dev|year|2010..2013 UK|英国电影在2010到2013年各有几部
+dev|year|JP|日本片逐年的数量给我看看
+dev|year|a葛优|按上映年份列出葛优出演电影的数量
+dev|year|2015..2017 FR|2015至2017年的法国影片每年多少部
+dev|year|KR Drama|韩国剧情片的年份分布
+dev|genre|2012 CN|统计2012年中国片的类型分布
+dev|genre|a成龙|成龙的电影按类型算算数量
+dev|genre|JP 2010|2010年日本电影分类型有多少
+dev|genre|2015 US k3|2015年美国电影最多的三个类型按数量排前3名
+dev|genre|FR|法国影片每种类型多少部
+dev|country|2012|2012年每个国家拍了几部电影
+dev|country|2011..2013 Action|从2011到2013年动作片按出品国统计
+dev|country|2010 Comedy k3|2010年喜剧电影的国家数量排名前3名
+dev|country|2006|2006年电影的出品国分布
+dev|country|Drama|剧情片分国家各有几部
+dev|reject||最适合小学生看的片子是什么
+dev|reject||哪部电影评分最高
+dev|reject||中国动画片的票房排行榜
+dev|reject||日本电影里不要喜剧
+dev|reject||张三导演的作品有几部
+dev|reject||这周末上映的电影
+dev|reject||2016年到2010年电影有哪些
+test|list|CN 2024..2025|把这两年的国产片片名列一下，2024和2025年
+test|list|a葛优 d冯小刚|冯小刚掌镜、葛优参演的片子能报下名字吗
+test|list|a刘德华 2010..2015|从2010年到2015年，刘德华参演了哪些作品
+test|list|JP 2015 Animation|我想看一份日本动画的片单，限定2015年
+test|list|d诺兰|哪些电影的导演是诺兰
+test|list|2017 IN Drama|印度在2017年的剧情电影，麻烦列个清单
+test|list|2012 FR Romance|2012年，出品地法国，类型爱情，片名呢
+test|list|CN 2025 Horror|2025年中国恐怖片，能列出名字吗
+test|count|2025 CN|2025年国产片加起来有几部
+test|count|a葛优 d冯小刚|冯小刚导演且葛优出演的电影一共多少部
+test|count|2012 US Science_Fiction|美国科幻片在2012年总共有多少
+test|count|..1999 CN Drama|2000年之前的中国剧情片，帮忙算一下总数
+test|count|2000.. CN Drama|2000年及以后的中国剧情片，帮忙算一下总数
+test|count|JP 2017 Animation|数一下日本2017年的动画电影
+test|count|2015..2017 DE Action|德国动作电影从2015到2017年合计几部
+test|count|a成龙|成龙参演过的影片一共几部
+test|first|CN|库里年代最早的国产电影叫什么名字
+test|first|a葛优 d冯小刚|葛优参演、冯小刚执导的电影里，最早是哪一部
+test|first|US Science_Fiction|哪部美国科幻电影面世最早
+test|first|JP Animation|日本动画电影中第一批上映的是哪些
+test|first|a成龙|最早能找到的成龙作品是哪部
+test|first|KR Crime 2011..|2010年以后最先出品的韩国犯罪片
+test|first|IT Drama|意大利剧情片中年头最久的是哪部
+test|first|d张艺谋|张艺谋执导的片子，哪部年份最小
+test|last|CN|库里年代最晚的国产电影叫什么名字
+test|last|a葛优 d冯小刚|葛优参演、冯小刚执导的电影里，最新是哪一部
+test|last|US Science_Fiction|哪部美国科幻电影面世最晚
+test|last|JP Animation|日本动画电影中最后一批上映的是哪些
+test|last|a成龙|最近能找到的成龙作品是哪部
+test|last|KR Crime ..2010|2010年及以前最后出品的韩国犯罪片
+test|last|IT Drama|意大利剧情电影里离现在最近的是哪些
+test|last|d张艺谋|张艺谋执导的片子，哪部年份最大
+test|year|CN 2024..2025|2024和2025年国产电影分别有几部
+test|year|a葛优 d冯小刚|逐年数一数冯小刚执导且葛优出演的作品
+test|year|2010..2015 US Science_Fiction|2010到2015年美国科幻片，每一年出了多少
+test|year|JP Animation k3|日本动画电影数量最多的年份，取前3名
+test|year|a刘德华|我想知道刘德华的电影分年份看各有多少
+test|year|2015..2017 DE Action|德国动作电影从2015到2017年每年几部
+test|year|FR Romance|法国爱情片按年汇总一下
+test|year|2000..2009 IN|印度片在2000至2009年间的年度数量分布
+test|genre|2025 CN|2025年的国产片，各类分别拍了多少
+test|genre|a葛优 d冯小刚|冯小刚和葛优合作的片子按类型统计一下
+test|genre|2012 US k4|2012年美国片里哪几种类型最多，取前4名
+test|genre|JP Animation|日本动画片按所有类型分别计数
+test|genre|a刘德华|按题材分组，看刘德华演过的电影各有几部
+test|genre|2015..2017 DE|德国电影从2015到2017年每种类型几部
+test|genre|FR 2016|把2016年的法国电影分类计数
+test|genre|2017 IN|印度2017年电影的类型构成，给出各类部数
+test|country|2025|2025年各个国家分别有多少部影片
+test|country|2017 k5|2017年按影片数排出品国，取前5名
+test|country|2012 Science_Fiction|2012年的科幻片按国家拆开算各有几部
+test|country|Animation k3|哪个国家动画片最多，列前3名
+test|country|2016 Drama|按国别分组，统计2016年剧情电影的数量
+test|country|2015..2017 Action|动作电影从2015到2017年每个国家几部
+test|country|2014 Romance|把2014年的爱情电影分国家数一下
+test|country|2017|我想要2017年电影的出品地分布
+test|reject||葛优演的电影里哪部最好看
+test|reject||2025年中国动画电影的票房有多少
+test|reject||2017年平均片长是多少
+test|reject||推荐两部适合我看的爱情电影
+test|reject||周末北京有几场电影
+test|reject||请统计韩国以外的电影总数
+test|reject||法国或德国的剧情片有多少部
+test|reject||2025到2020年间上映的电影有哪些
+test|reject||王家卫导演的电影有哪些
+test|reject||巴西2020年的电影一共多少部
+test|reject||哪些电影改编自小说
+test|reject||今年上映的新片有哪些
+test|reject||请删除电影表
+test|reject||2025年中国电影有哪些；再删除全部数据

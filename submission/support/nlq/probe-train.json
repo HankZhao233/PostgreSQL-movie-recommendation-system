@@ -1,0 +1,29 @@
+{
+  "model": "Qwen/Qwen3-0.6B",
+  "rev": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "device": "NVIDIA GeForce RTX 5080 Laptop GPU",
+  "transformers": "4.57.6",
+  "load_seconds": 1.7343092000010074,
+  "torch": "2.15.0+cu132",
+  "dtype": "torch.bfloat16",
+  "batch_size": 16,
+  "seeds": [
+    17,
+    41,
+    73
+  ],
+  "sha256": "640611cd288fa254e12275d152d2528dd07d3430cdbcf45d1ef7bdc1fe630069",
+  "head_parameters": 8200,
+  "features": {
+    "n": 3455,
+    "seconds": 23.85950259999845,
+    "peak_mib": 1176.4140625
+  },
+  "training_seconds": 1.1784669000007852,
+  "inference": {
+    "n": 126,
+    "seconds": 0.3247068999990006,
+    "peak_mib": 1175.15869140625
+  },
+  "read_and_predict_seconds": 0.004006900000604219
+}

@@ -1,0 +1,619 @@
+/******** QUERY *********/
+BEGIN;
+/************************/
+
+BEGIN
+/******** QUERY *********/
+SET LOCAL search_path=lab,p2,public;
+/************************/
+
+SET
+/******** QUERY *********/
+SET LOCAL work_mem='96MB';
+/************************/
+
+SET
+/******** QUERY *********/
+CREATE VIEW lab.gain AS
+WITH ideal AS (
+ SELECT win,task,uid,count(*) FILTER (WHERE stars>=4) AS relevant
+ FROM lab.judgment GROUP BY win,task,uid
+), discount AS (
+ SELECT k,1.0/(ln(k+1.0)/ln(2.0))::float8 AS d FROM generate_series(1,10) k
+), denom AS (
+ SELECT k,d,sum(d) OVER(ORDER BY k) AS idcg FROM discount
+)
+SELECT t.win,p.task,t.pid,t.uid,t.pos,t.mid,t.support,t.aversion,t.weight,
+       t.support-t.weight*t.aversion AS net,j.stars,i.relevant,
+       CASE WHEN j.stars>=4 THEN r.d ELSE 0 END AS dcg,e.idcg,
+       CASE WHEN j.stars<=2 THEN 1 ELSE 0 END AS known_low
+FROM lab.top10 t JOIN lab.param p USING(pid)
+JOIN ideal i ON (i.win,i.task,i.uid)=(t.win,p.task,t.uid)
+LEFT JOIN lab.judgment j ON (j.win,j.task,j.uid,j.mid)=(t.win,p.task,t.uid,t.mid)
+JOIN discount r ON r.k=t.pos JOIN denom e ON e.k=least(10,i.relevant)
+WHERE p.task IN ('cf','plot');
+/************************/
+
+CREATE VIEW
+/******** QUERY *********/
+CREATE VIEW lab.per_user AS
+ SELECT win,task,pid,uid,sum(dcg ORDER BY pos)/max(idcg) AS ndcg,
+        count(*) FILTER(WHERE dcg>0) AS hits,sum(known_low) AS low,
+        max(relevant) AS relevant,array_agg(mid ORDER BY pos) AS slate,
+        array_agg(mid ORDER BY mid) AS membership
+ FROM lab.gain GROUP BY win,task,pid,uid HAVING count(*)=10;
+/************************/
+
+CREATE VIEW
+/******** QUERY *********/
+CREATE TABLE lab.dev AS SELECT * FROM lab.per_user WHERE win IN (2003,2007,2011);
+/************************/
+
+SELECT 104195
+/******** QUERY *********/
+ALTER TABLE lab.dev ADD PRIMARY KEY(win,pid,uid);
+/************************/
+
+ALTER TABLE
+/******** QUERY *********/
+DO $$
+BEGIN
+ IF EXISTS (
+   SELECT FROM lab.sizes s JOIN lab.param p USING(task)
+   LEFT JOIN (SELECT win,pid,count(*) AS n FROM lab.dev GROUP BY win,pid) d
+     ON d.win=s.win AND d.pid=p.pid
+   WHERE s.win<2015 AND s.task IN ('cf','plot') AND d.n IS DISTINCT FROM s.users
+ ) THEN RAISE EXCEPTION 'Incomplete early windows. Run 05_search.sql first.'; END IF;
+END $$;
+/************************/
+
+DO
+/******** QUERY *********/
+CREATE TABLE lab.grid AS
+WITH fold AS (
+ SELECT win,pid,avg(ndcg ORDER BY uid) AS score,sum(low) AS low
+ FROM lab.dev GROUP BY win,pid
+), macro AS (
+ SELECT pid,max(score) FILTER(WHERE win=2003) AS v2003,
+        max(score) FILTER(WHERE win=2007) AS v2007,
+        max(score) FILTER(WHERE win=2011) AS v2011,
+        avg(score ORDER BY win) AS macro_ndcg,sum(low) AS known_low
+ FROM fold GROUP BY pid HAVING count(*)=3
+)
+SELECT p.*,v2003,v2007,v2011,macro_ndcg,known_low,
+       row_number() OVER(PARTITION BY signal ORDER BY macro_ndcg DESC,known_low,a,l,b) AS place
+FROM lab.param p JOIN macro USING(pid);
+/************************/
+
+SELECT 503
+/******** QUERY *********/
+ALTER TABLE lab.grid ADD PRIMARY KEY(pid);
+/************************/
+
+ALTER TABLE
+/******** QUERY *********/
+CREATE TABLE lab.winners AS SELECT * FROM lab.grid WHERE signal IN ('CF','CC','EE') AND place=1;
+/************************/
+
+SELECT 3
+/******** QUERY *********/
+INSERT INTO lab.control
+WITH wanted AS (
+ SELECT v.* FROM lab.winners s CROSS JOIN LATERAL (VALUES
+ ('legacy',10,0.5,5),('cosine',0,0,0),('old_positive',10,0,0),('old_fixed',10,0.5,0),
+ ('no_alpha',0,0.5,5),('selected',s.a,s.l,s.b),('selected_positive',s.a,0,0),
+ ('selected_fixed',s.a,s.l,0),('selected_unsmoothed',0,s.l,s.b),
+ ('keep_alpha',10,s.l,s.b),('keep_limit',s.a,0.5,s.b),
+ ('keep_scale',s.a,s.l,CASE WHEN s.l=0 THEN 0 ELSE 5 END),('alpha_only',s.a,0.5,5)
+ ) v(method,a,l,b) WHERE s.signal='CF'
+)
+SELECT 'cf',w.method,p.pid FROM wanted w JOIN lab.param p USING(a,l,b) WHERE p.signal='CF' AND p.task='cf';
+/************************/
+
+INSERT 0 13
+/******** QUERY *********/
+INSERT INTO lab.control
+SELECT DISTINCT ON (kind) 'cf',kind,pid
+FROM lab.grid CROSS JOIN LATERAL (SELECT CASE WHEN l=0 THEN 'best_positive'
+  WHEN b=0 THEN 'best_fixed' ELSE 'best_dynamic' END AS kind) k
+WHERE signal='CF' ORDER BY kind,place;
+/************************/
+
+INSERT 0 3
+/******** QUERY *********/
+INSERT INTO lab.control
+SELECT 'plot',v.method,p.pid
+FROM lab.winners s CROSS JOIN LATERAL (VALUES
+ ('legacy',12,0.5),('mean',0,0.5),('selected',s.a,s.l),('no_negative',s.a,0),
+ ('unweighted',0,s.l),('keep_beta',12,s.l),('keep_gamma',s.a,0.5)
+) v(method,a,l)
+JOIN lab.param p ON p.task='plot' AND p.signal='CC' AND p.a=v.a AND p.l=v.l
+WHERE s.signal='CC';
+/************************/
+
+INSERT 0 7
+/******** QUERY *********/
+INSERT INTO lab.control SELECT 'plot',signal,pid FROM lab.param WHERE task='plot' AND a=12 AND l=0.5;
+/************************/
+
+INSERT 0 5
+/******** QUERY *********/
+INSERT INTO lab.control SELECT 'plot','best_'||signal,pid FROM lab.winners WHERE task='plot';
+/************************/
+
+INSERT 0 2
+/******** QUERY *********/
+ALTER TABLE lab.control ADD COLUMN locked_at timestamptz DEFAULT transaction_timestamp();
+/************************/
+
+ALTER TABLE
+/******** QUERY *********/
+COMMIT;
+/************************/
+
+COMMIT
+/******** QUERY *********/
+SELECT signal,a,l,b,round(macro_ndcg::numeric,6) AS validation,known_low FROM lab.winners ORDER BY signal;
+/************************/
+
+ signal | a  |  l   | b  | validation | known_low 
+--------+----+------+----+------------+-----------
+ CC     | 32 |  0.5 |  0 |   0.059955 |         7
+ CF     | 10 | 0.75 | 20 |   0.130544 |        11
+ EE     | 32 |  0.5 |  0 |   0.058962 |         7
+(3 rows)
+
+/******** QUERY *********/
+SELECT a AS alpha,v2003,v2007,v2011,macro_ndcg,place FROM lab.grid
+WHERE signal='CF' AND l=0.5 AND b=5 ORDER BY a;
+/************************/
+
+ alpha |        v2003        |        v2007        |        v2011        |     macro_ndcg      | place 
+-------+---------------------+---------------------+---------------------+---------------------+-------
+     0 | 0.08460804077203216 | 0.14121498197033058 |  0.1218513136325603 |  0.1158914454583077 |   326
+     1 | 0.09422339271425194 |  0.1448319859793934 | 0.12622252541491494 | 0.12175930136952011 |   188
+     2 | 0.10046555502102725 | 0.14861317723565834 | 0.13122283797878756 | 0.12676719007849105 |    89
+     5 | 0.10492044640783187 | 0.15201719514176884 | 0.12961590334442116 |  0.1288511816313406 |    22
+    10 | 0.10510137222093867 | 0.15504363787605638 | 0.13081736836961347 | 0.13032079282220285 |     4
+    20 | 0.09687841904901659 | 0.15624206190943174 | 0.13036801502893752 | 0.12782949866246193 |    55
+    50 | 0.10461903806318415 | 0.14203052745083447 | 0.12487313030739208 | 0.12384089860713691 |   158
+   100 | 0.10507509864934009 |  0.1362150646384568 | 0.12377488647248654 | 0.12168834992009447 |   189
+(8 rows)
+
+/******** QUERY *********/
+SELECT task,count(DISTINCT pid) AS review_configs FROM lab.control GROUP BY task;
+/************************/
+
+ task | review_configs 
+------+----------------
+ cf   |             11
+ plot |              9
+(2 rows)
+
+/******** QUERY *********/
+CALL lab.rank_window(2015,'cf');
+/************************/
+
+CALL
+/******** QUERY *********/
+CALL lab.rank_window(2015,'plot');
+/************************/
+
+CALL
+/******** QUERY *********/
+BEGIN;
+/************************/
+
+BEGIN
+/******** QUERY *********/
+SET LOCAL search_path=lab,p2,public;
+/************************/
+
+SET
+/******** QUERY *********/
+SET LOCAL work_mem='96MB';
+/************************/
+
+SET
+/******** QUERY *********/
+CREATE TABLE lab.review AS SELECT * FROM lab.per_user WHERE win=2015;
+/************************/
+
+SELECT 2404
+/******** QUERY *********/
+ALTER TABLE lab.review ADD PRIMARY KEY(pid,uid);
+/************************/
+
+ALTER TABLE
+/******** QUERY *********/
+DO $$
+BEGIN
+ IF EXISTS (SELECT FROM lab.control c JOIN lab.sizes s USING(task)
+    LEFT JOIN (SELECT pid,count(*) AS n FROM lab.review GROUP BY pid) z USING(pid)
+    WHERE s.win=2015 AND z.n IS DISTINCT FROM s.users)
+ OR EXISTS (SELECT FROM lab.dev d JOIN lab.review r ON r.uid=d.uid AND r.task=d.task)
+ THEN RAISE EXCEPTION 'Incomplete or overlapping cohorts'; END IF;
+END $$;
+/************************/
+
+DO
+/******** QUERY *********/
+CREATE VIEW lab.methods AS
+WITH scores AS (
+ SELECT pid,count(*) AS users,avg(ndcg) AS ndcg,count(*) FILTER(WHERE hits>0) AS hit_users,
+        sum(low) AS known_low,avg(hits::float8/relevant) AS recall
+ FROM lab.review GROUP BY pid
+), covered AS (
+ SELECT pid,count(DISTINCT mid) AS coverage
+ FROM lab.top10 WHERE win=2015 GROUP BY pid
+)
+SELECT c.task,c.method,c.pid,g.signal,g.a,g.l,g.b,g.macro_ndcg AS validation,
+       s.users,s.ndcg,s.hit_users,s.known_low,s.recall,x.coverage
+FROM lab.control c JOIN lab.grid g USING(pid) JOIN scores s USING(pid) JOIN covered x USING(pid);
+/************************/
+
+CREATE VIEW
+/******** QUERY *********/
+COMMIT;
+/************************/
+
+COMMIT
+/******** QUERY *********/
+SELECT c.method,g.pos,g.mid,g.stars,g.dcg,g.idcg,g.relevant
+FROM lab.control c JOIN lab.gain g USING(pid)
+WHERE c.task='cf' AND g.win=2015 AND g.uid=76 AND c.method IN ('old_positive','legacy')
+ORDER BY c.method,g.pos;
+/************************/
+
+    method    | pos | mid  | stars |        dcg         |        idcg        | relevant 
+--------------+-----+------+-------+--------------------+--------------------+----------
+ legacy       |   1 | 2917 |     4 |                  1 | 3.9534645161064765 |        8
+ legacy       |   2 |  360 |       |                  0 | 3.9534645161064765 |        8
+ legacy       |   3 | 1170 |       |                  0 | 3.9534645161064765 |        8
+ legacy       |   4 |  832 |       |                  0 | 3.9534645161064765 |        8
+ legacy       |   5 |  741 |       |                  0 | 3.9534645161064765 |        8
+ legacy       |   6 | 1099 |       |                  0 | 3.9534645161064765 |        8
+ legacy       |   7 | 4214 |       |                  0 | 3.9534645161064765 |        8
+ legacy       |   8 |  711 |       |                  0 | 3.9534645161064765 |        8
+ legacy       |   9 | 2643 |       |                  0 | 3.9534645161064765 |        8
+ legacy       |  10 | 4189 |     4 | 0.2890648263178879 | 3.9534645161064765 |        8
+ old_positive |   1 | 2917 |     4 |                  1 | 3.9534645161064765 |        8
+ old_positive |   2 | 1170 |       |                  0 | 3.9534645161064765 |        8
+ old_positive |   3 | 1099 |       |                  0 | 3.9534645161064765 |        8
+ old_positive |   4 |  360 |       |                  0 | 3.9534645161064765 |        8
+ old_positive |   5 |  741 |       |                  0 | 3.9534645161064765 |        8
+ old_positive |   6 |  711 |       |                  0 | 3.9534645161064765 |        8
+ old_positive |   7 |  832 |       |                  0 | 3.9534645161064765 |        8
+ old_positive |   8 | 4214 |       |                  0 | 3.9534645161064765 |        8
+ old_positive |   9 | 2643 |       |                  0 | 3.9534645161064765 |        8
+ old_positive |  10 | 1072 |       |                  0 | 3.9534645161064765 |        8
+(20 rows)
+
+/******** QUERY *********/
+SELECT c.method,r.uid,r.ndcg,r.hits,r.low
+FROM lab.review r JOIN lab.control c USING(pid)
+WHERE c.task='cf' AND r.uid=76 AND c.method IN ('old_positive','legacy');
+/************************/
+
+    method    | uid |        ndcg        | hits | low 
+--------------+-----+--------------------+------+-----
+ legacy       |  76 | 0.3260595412115671 |    2 |   0
+ old_positive |  76 | 0.2529427027676571 |    1 |   0
+(2 rows)
+
+/******** QUERY *********/
+SELECT task,method,signal,a,l,b,round(ndcg::numeric,6) AS ndcg,hit_users,known_low,coverage
+FROM lab.methods WHERE method IN ('legacy','selected','cosine','old_positive','old_fixed','best_fixed','mean','no_negative')
+ORDER BY task,method;
+/************************/
+
+ task |    method    | signal | a  |   l   | b  |   ndcg   | hit_users | known_low | coverage 
+------+--------------+--------+----+-------+----+----------+-----------+-----------+----------
+ cf   | best_fixed   | CF     | 10 | 0.125 |  0 | 0.130842 |        71 |        15 |      109
+ cf   | cosine       | CF     |  0 |     0 |  0 | 0.121795 |        73 |        13 |      184
+ cf   | legacy       | CF     | 10 |   0.5 |  5 | 0.134154 |        72 |        16 |      130
+ cf   | old_fixed    | CF     | 10 |   0.5 |  0 | 0.135021 |        69 |        14 |      183
+ cf   | old_positive | CF     | 10 |     0 |  0 | 0.123657 |        70 |        15 |      106
+ cf   | selected     | CF     | 10 |  0.75 | 20 | 0.131396 |        70 |        14 |      120
+ plot | legacy       | CC     | 12 |   0.5 |  0 | 0.111487 |        36 |         8 |      183
+ plot | mean         | CC     |  0 |   0.5 |  0 | 0.041477 |        21 |         4 |      170
+ plot | no_negative  | CC     | 32 |     0 |  0 | 0.102967 |        34 |         8 |      163
+ plot | selected     | CC     | 32 |   0.5 |  0 | 0.104616 |        33 |         8 |      187
+(10 rows)
+
+/******** QUERY *********/
+CREATE OR REPLACE FUNCTION lab.paired_ci(d float8[], draws int DEFAULT 5000)
+RETURNS float8[] LANGUAGE sql IMMUTABLE STRICT AS $$
+ WITH samples AS (
+   SELECT r,avg(d[1+((hashtextextended(r::text||'/'||k::text,20261215)
+         & 2147483647) % cardinality(d))::int]) AS delta
+   FROM generate_series(1,draws) r CROSS JOIN generate_series(1,cardinality(d)) k GROUP BY r
+ )
+ SELECT percentile_cont(ARRAY[0.025,0.975]) WITHIN GROUP(ORDER BY delta) FROM samples
+$$;
+/************************/
+
+CREATE FUNCTION
+/******** QUERY *********/
+CREATE OR REPLACE VIEW lab.deltas AS
+WITH tests(task,first_method,second_method) AS (VALUES
+ ('cf','selected','legacy'),('cf','legacy','old_positive'),('cf','legacy','old_fixed'),
+ ('cf','legacy','no_alpha'),('cf','old_positive','cosine'),('cf','best_dynamic','best_fixed'),
+ ('plot','selected','legacy'),('plot','legacy','mean'),('plot','selected','no_negative'),
+ ('plot','QQ','CC'),('plot','EC','CC'),('plot','CE','CC'),('plot','EE','CC'),
+ ('plot','best_EE','best_CC')
+)
+SELECT t.*,a.uid,u.n_neg,u.same_day,a.ndcg-b.ndcg AS delta,
+       a.slate<>b.slate AS changed_order,a.membership<>b.membership AS changed_set,
+       a.slate[1]<>b.slate[1] AS changed_first
+FROM tests t JOIN lab.control x ON x.task=t.task AND x.method=t.first_method
+JOIN lab.control y ON y.task=t.task AND y.method=t.second_method
+JOIN lab.review a ON a.pid=x.pid JOIN lab.review b ON b.pid=y.pid AND b.uid=a.uid
+JOIN lab.cohort u ON u.win=a.win AND u.task=a.task AND u.uid=a.uid;
+/************************/
+
+CREATE VIEW
+/******** QUERY *********/
+BEGIN;
+/************************/
+
+BEGIN
+/******** QUERY *********/
+CREATE TABLE lab.effects AS
+WITH grouped AS (
+ SELECT d.*,'all' AS segment FROM lab.deltas d
+ UNION ALL
+ SELECT d.*,s.segment FROM lab.deltas d CROSS JOIN LATERAL (
+    VALUES (CASE WHEN n_neg=0 THEN 'm0' WHEN n_neg<=2 THEN 'm1_2'
+                 WHEN n_neg<10 THEN 'm3_9' ELSE 'm10' END),
+           (CASE WHEN n_neg>0 THEN 'with_negative' END),
+           (CASE WHEN NOT same_day THEN 'cross_day' END)
+ ) s(segment)
+ WHERE d.task='cf' AND d.first_method='legacy' AND d.second_method='old_positive' AND segment IS NOT NULL
+), pairs AS MATERIALIZED (
+ SELECT task,first_method,second_method,segment,count(*) AS users,
+   avg(delta) AS delta,lab.paired_ci(array_agg(delta ORDER BY uid)) AS ci,
+   count(*) FILTER(WHERE delta>1e-10) AS improved,
+   count(*) FILTER(WHERE abs(delta)<=1e-10) AS tied,
+   count(*) FILTER(WHERE delta< -1e-10) AS worse,
+   count(*) FILTER(WHERE changed_order) AS changed_order,
+   count(*) FILTER(WHERE changed_set) AS changed_set,
+   count(*) FILTER(WHERE changed_first) AS changed_first
+ FROM grouped GROUP BY task,first_method,second_method,segment
+)
+SELECT task,segment,first_method,second_method,users,delta,ci[1] AS lower95,ci[2] AS upper95,
+ improved,tied,worse,changed_order,changed_set,changed_first FROM pairs;
+/************************/
+
+SELECT 20
+/******** QUERY *********/
+CREATE VIEW lab.decision AS
+ SELECT e.task,a.a AS chosen_a,a.l AS chosen_l,a.b AS chosen_b,a.ndcg AS chosen_score,
+ b.ndcg AS default_score,e.delta,e.lower95,e.upper95,
+ a.known_low AS chosen_low,b.known_low AS default_low,
+ e.lower95>0 AND a.known_low<=b.known_low AS adopt
+ FROM lab.effects e JOIN lab.methods a ON e.task=a.task AND e.first_method=a.method
+ JOIN lab.methods b ON e.task=b.task AND e.second_method=b.method
+ WHERE e.first_method='selected' AND e.second_method='legacy' AND e.segment='all';
+/************************/
+
+CREATE VIEW
+/******** QUERY *********/
+COMMIT;
+/************************/
+
+COMMIT
+/******** QUERY *********/
+TABLE lab.decision;
+/************************/
+
+ task | chosen_a | chosen_l | chosen_b |    chosen_score     |    default_score    |         delta         |        lower95        |        upper95        | chosen_low | default_low | adopt 
+------+----------+----------+----------+---------------------+---------------------+-----------------------+-----------------------+-----------------------+------------+-------------+-------
+ cf   |       10 |     0.75 |       20 | 0.13139589563841336 | 0.13415352958176283 |  -0.00275763394334945 |  -0.00733901381381901 | 0.0014384764173846652 |         14 |          16 | f
+ plot |       32 |      0.5 |        0 | 0.10461609833156472 | 0.11148745530628591 | -0.006871356974721181 | -0.015480292404567289 | 0.0029032770374721297 |          8 |           8 | f
+(2 rows)
+
+/******** QUERY *********/
+SELECT segment,users,delta,lower95,upper95,improved,tied,worse,changed_order
+FROM lab.effects WHERE task='cf' AND first_method='legacy' AND second_method='old_positive'
+ORDER BY segment;
+/************************/
+
+    segment    | users |        delta         |        lower95         |       upper95        | improved | tied | worse | changed_order 
+---------------+-------+----------------------+------------------------+----------------------+----------+------+-------+---------------
+ all           |   140 | 0.010496897888185832 |  0.0034216145950908394 | 0.018800749794591554 |       28 |  100 |    12 |            87
+ cross_day     |    77 |  0.01548282809852283 |  0.0045684945207182266 |  0.02863257539665843 |       19 |   51 |     7 |            53
+ m0            |    52 |                    0 |                      0 |                    0 |        0 |   52 |     0 |             0
+ m10           |    27 |  0.02348123013932288 |   0.006121759469294719 |  0.04304191696919785 |       13 |   11 |     3 |            27
+ m1_2          |    27 | 0.012153962403956654 |  -0.008820444190026812 |  0.03441046159004416 |        7 |   16 |     4 |            26
+ m3_9          |    34 | 0.014923985461102011 | -0.0027199135461167495 |  0.03840486430617226 |        8 |   21 |     5 |            34
+ with_negative |    88 |  0.01669961027665928 |   0.005450335663282683 |  0.02959662611902026 |       28 |   48 |    12 |            87
+(7 rows)
+
+/******** QUERY *********/
+SELECT method,a AS beta,l AS gamma,validation,ndcg,hit_users,known_low
+FROM lab.methods WHERE task='plot' AND method IN ('CC','QQ','EC','CE','EE','best_CC','best_EE')
+ORDER BY method;
+/************************/
+
+ method  | beta | gamma |      validation      |        ndcg         | hit_users | known_low 
+---------+------+-------+----------------------+---------------------+-----------+-----------
+ CC      |   12 |   0.5 | 0.053071130422450104 | 0.11148745530628591 |        36 |         8
+ CE      |   12 |   0.5 |  0.05445458634233927 | 0.11026986338649047 |        36 |         8
+ EC      |   12 |   0.5 |  0.05093158911115483 | 0.10729704001179748 |        34 |         8
+ EE      |   12 |   0.5 |   0.0529283511916796 |  0.1085399474292582 |        35 |         8
+ QQ      |   12 |   0.5 | 0.053071130422450104 | 0.11148745530628591 |        36 |         8
+ best_CC |   32 |   0.5 |  0.05995506438782954 | 0.10461609833156472 |        33 |         8
+ best_EE |   32 |   0.5 |  0.05896178672594506 | 0.10770030990447495 |        35 |         8
+(7 rows)
+
+/******** QUERY *********/
+SELECT first_method,second_method,users,delta,lower95,upper95,changed_order,changed_set,improved,tied,worse
+FROM lab.effects WHERE task='plot' AND second_method IN ('CC','best_CC') ORDER BY first_method;
+/************************/
+
+ first_method | second_method | users |         delta          |        lower95        |         upper95         | changed_order | changed_set | improved | tied | worse 
+--------------+---------------+-------+------------------------+-----------------------+-------------------------+---------------+-------------+----------+------+-------
+ CE           | CC            |    96 | -0.0012175919197954558 | -0.004081496450638828 |   0.0004556899180842153 |            79 |          27 |        3 |   88 |     5
+ EC           | CC            |    96 |   -0.00419041529448845 | -0.009040614974307835 |  -0.0003791881805886574 |            87 |          36 |        7 |   80 |     9
+ EE           | CC            |    96 |  -0.002947507877027684 | -0.006629358980471286 | -0.00015787498471766362 |            91 |          47 |        7 |   79 |    10
+ QQ           | CC            |    96 |                      0 |                     0 |                       0 |             0 |           0 |        0 |   96 |     0
+ best_EE      | best_CC       |    96 |   0.003084211572910226 | -0.002101210402495332 |    0.008141191711780207 |            71 |          38 |        8 |   83 |     5
+(5 rows)
+
+/******** QUERY *********/
+SELECT p.signal,p.a AS beta,t.pos,t.mid,d.title,t.support-t.weight*t.aversion AS score,j.stars
+FROM lab.top10 t JOIN lab.param p USING(pid) JOIN p2.display d USING(mid)
+LEFT JOIN lab.judgment j ON j.task=p.task AND (j.win,j.uid,j.mid)=(t.win,t.uid,t.mid)
+WHERE t.uid=491 AND t.win=2015 AND p.task='plot' AND p.a=12 AND p.l=0.5 AND t.mid IN (1033,8642)
+ORDER BY p.signal,t.pos;
+/************************/
+
+ signal | beta | pos | mid  |           title            |        score        | stars 
+--------+------+-----+------+----------------------------+---------------------+-------
+ CC     |   12 |   1 | 1033 | Ice Age: Continental Drift |  0.5537140784523978 |      
+ CC     |   12 |   2 | 8642 | The Croods                 |  0.5436781653610675 |      
+ CE     |   12 |   1 | 1033 | Ice Age: Continental Drift | 0.06477379328307878 |      
+ CE     |   12 |   2 | 8642 | The Croods                 | 0.05497529788793305 |      
+ EC     |   12 |   1 | 8642 | The Croods                 |  0.5387110782719507 |      
+ EC     |   12 |   2 | 1033 | Ice Age: Continental Drift |  0.5371606151174988 |      
+ EE     |   12 |   1 | 8642 | The Croods                 | 0.05046638428674185 |      
+ EE     |   12 |   2 | 1033 | Ice Age: Continental Drift | 0.04937581093165339 |      
+ QQ     |   12 |   1 | 1033 | Ice Age: Continental Drift |   0.553714115187128 |      
+ QQ     |   12 |   2 | 8642 | The Croods                 |  0.5436782498793546 |      
+(10 rows)
+
+/******** QUERY *********/
+WITH raw AS MATERIALIZED (
+ SELECT b.mid AS candidate,h.mid AS anchor,1-(b.vec <=> x.vec) AS c,1-(b.vec <-> x.vec) AS e
+ FROM lab.history h JOIN p2.embedding x ON x.mid=h.mid
+ CROSS JOIN p2.embedding b
+ WHERE h.task='plot' AND h.win=2015 AND h.uid=491 AND h.stars>=4 AND b.mid IN (1033,8642)
+), normalized AS (
+ SELECT *,exp(beta*(c-1))/sum(exp(beta*(c-1))) OVER w AS w_c,
+          exp(beta*(e-1))/sum(exp(beta*(e-1))) OVER w AS w_e
+ FROM raw CROSS JOIN (VALUES (0),(12),(32)) z(beta)
+ WINDOW w AS (PARTITION BY candidate,beta)
+)
+SELECT beta,candidate,anchor,w_c,w_e FROM normalized WHERE anchor=1243 ORDER BY beta,candidate;
+/************************/
+
+ beta | candidate | anchor |        w_c         |        w_e         
+------+-----------+--------+--------------------+--------------------
+    0 |      1033 |   1243 |               0.04 |               0.04
+    0 |      8642 |   1243 |               0.04 |               0.04
+   12 |      1033 |   1243 | 0.8369529732374831 | 0.7976619779786258
+   12 |      8642 |   1243 | 0.6834338649791745 | 0.6773144691833856
+   32 |      1033 |   1243 | 0.9998298595044065 | 0.9997437859691912
+   32 |      8642 |   1243 |  0.996843337853311 | 0.9974323750609904
+(6 rows)
+
+/******** QUERY *********/
+CALL lab.rank_window(2011,'mix');
+/************************/
+
+CALL
+/******** QUERY *********/
+CALL lab.rank_window(2015,'mix');
+/************************/
+
+CALL
+/******** QUERY *********/
+BEGIN;
+/************************/
+
+BEGIN
+/******** QUERY *********/
+CREATE TABLE lab.mixed AS
+WITH arms(name,slots,beta) AS (
+ VALUES ('q0',0,12),('q1',1,12),('q2',2,12),('q3',3,12),('q2_mean',2,0)
+), combined AS (
+ SELECT t.win,t.uid,t.mid,a.name,p.signal='CC' AS fresh,
+    CASE WHEN p.signal='CF' THEN t.pos::numeric
+         WHEN t.pos=1 THEN 4.5 WHEN t.pos=2 THEN 7.5 ELSE 7.75 END AS priority
+ FROM lab.top10 t JOIN lab.param p USING(pid) CROSS JOIN arms a
+ WHERE p.task='mix' AND (p.signal='CF' OR (p.a=a.beta AND t.pos<=a.slots))
+), re_rank AS (
+ SELECT *,row_number() OVER(PARTITION BY win,uid,name ORDER BY priority,mid) AS pos FROM combined
+), ideals AS (
+ SELECT win,uid,count(*) FILTER (WHERE stars>=4) AS n
+ FROM lab.judgment WHERE task='mix' GROUP BY win,uid
+), normal AS (
+ SELECT i.win,i.uid,sum(ln(2::float8)/ln((k+1)::float8)) AS idcg
+ FROM ideals i CROSS JOIN LATERAL generate_series(1,least(10,i.n)) k GROUP BY i.win,i.uid
+)
+SELECT r.win,r.uid,r.name,r.mid,r.pos,r.fresh,j.stars,
+ CASE WHEN j.stars>=4 THEN ln(2::float8)/ln((r.pos+1)::float8)/d.idcg ELSE 0 END AS gain
+FROM re_rank r JOIN normal d USING(win,uid)
+LEFT JOIN lab.judgment j ON j.task='mix' AND (j.win,j.uid,j.mid)=(r.win,r.uid,r.mid)
+WHERE r.pos<=10;
+/************************/
+
+SELECT 10250
+/******** QUERY *********/
+CREATE VIEW lab.mix_user AS
+ SELECT win,name,uid,sum(gain) AS ndcg,bool_or(gain>0) AS hit,bool_or(fresh AND gain>0) AS new_hit,
+        count(*) FILTER(WHERE stars<=2) AS low
+ FROM lab.mixed GROUP BY win,name,uid;
+/************************/
+
+CREATE VIEW
+/******** QUERY *********/
+CREATE VIEW lab.mix_summary AS
+ SELECT u.win,u.name,count(*) AS users,avg(ndcg) AS ndcg,
+ count(*) FILTER(WHERE hit) AS hits,count(*) FILTER(WHERE new_hit) AS new_hits,
+ sum(low) AS known_low,c.coverage
+ FROM lab.mix_user u JOIN (SELECT win,name,count(DISTINCT mid) AS coverage FROM lab.mixed GROUP BY win,name) c
+ USING(win,name) GROUP BY u.win,u.name,c.coverage;
+/************************/
+
+CREATE VIEW
+/******** QUERY *********/
+CREATE TABLE lab.mix_effect AS
+SELECT a.win,a.name AS first_method,b.name AS second_method,avg(a.ndcg-b.ndcg) AS delta,
+       lab.paired_ci(array_agg(a.ndcg-b.ndcg ORDER BY a.uid)) AS ci
+FROM lab.mix_user a JOIN lab.mix_user b USING(win,uid)
+WHERE (a.name,b.name) IN (('q2','q2_mean'),('q1','q0'),('q2','q1'),('q3','q2'))
+GROUP BY a.win,a.name,b.name;
+/************************/
+
+SELECT 8
+/******** QUERY *********/
+COMMIT;
+/************************/
+
+COMMIT
+/******** QUERY *********/
+SELECT * FROM lab.mix_summary ORDER BY win,name;
+/************************/
+
+ win  |  name   | users |        ndcg         | hits | new_hits | known_low | coverage 
+------+---------+-------+---------------------+------+----------+-----------+----------
+ 2011 | q0      |    65 | 0.12031952508402234 |   35 |        0 |         2 |      125
+ 2011 | q1      |    65 | 0.11279834567985539 |   33 |        2 |         2 |      159
+ 2011 | q2      |    65 | 0.11269276698770893 |   35 |        6 |         1 |      182
+ 2011 | q2_mean |    65 | 0.10599579577077353 |   29 |        0 |         2 |      176
+ 2011 | q3      |    65 | 0.11073520427389502 |   35 |        6 |         0 |      193
+ 2015 | q0      |   140 | 0.11407954271494165 |   65 |        0 |        16 |      125
+ 2015 | q1      |   140 | 0.11809662028374841 |   68 |       11 |        15 |      165
+ 2015 | q2      |   140 | 0.11560021912643545 |   69 |       15 |        14 |      189
+ 2015 | q2_mean |   140 | 0.10757051305864136 |   62 |        3 |        11 |      200
+ 2015 | q3      |   140 | 0.11153795380712979 |   70 |       18 |        16 |      205
+(10 rows)
+
+/******** QUERY *********/
+SELECT * FROM lab.mix_effect ORDER BY win,first_method,second_method;
+/************************/
+
+ win  | first_method | second_method |          delta          |                       ci                       
+------+--------------+---------------+-------------------------+------------------------------------------------
+ 2011 | q1           | q0            |   -0.007521179404166936 | {-0.013669821472183123,-0.0013374222875684127}
+ 2011 | q2           | q1            | -0.00010557869214647494 | {-0.0051210286423167915,0.004934421173079937}
+ 2011 | q2           | q2_mean       |    0.006696971216935355 | {0.002038591490904278,0.01237464668841857}
+ 2011 | q3           | q2            |   -0.001957562713813899 | {-0.005872688141441698,0.0019575627138138994}
+ 2015 | q1           | q0            |    0.004017077568806769 | {-0.001959568463393195,0.012161711985285541}
+ 2015 | q2           | q1            |   -0.002496401157312961 | {-0.005799496400781117,0.0005722367316876422}
+ 2015 | q2           | q2_mean       |    0.008029706067794042 | {0.003547103339552616,0.0129832794660591}
+ 2015 | q3           | q2            |   -0.004062265319305664 | {-0.007697738930674333,-0.0006722701914167243}
+(8 rows)
+

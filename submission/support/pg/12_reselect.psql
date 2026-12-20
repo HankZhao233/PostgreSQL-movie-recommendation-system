@@ -1,0 +1,108 @@
+-- 可选原始重选。仅用 SQL 从两份公开快照重做 1,100 部入选名单。
+-- 旧片和别名取自已装载的 FilmDB。片单生成后才对照保存的 selection.csv。
+\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL work_mem='96MB';
+\ir 12_clean.sql
+CREATE TEMP TABLE archive(mid int,title text,country text,yr text,duration text,src text,source_title text,
+    source_year text,url text,body text,rule text) ON COMMIT DROP;
+CREATE TEMP TABLE a4plot(mid int PRIMARY KEY,body text) ON COMMIT DROP;
+-- 在 PowerShell 启动时加 -Raw，预先复制 A4 的两个小文件。
+\copy archive FROM 'out/private-postgres/movie_plots_sql.csv' CSV HEADER
+\copy a4plot FROM 'out/private-postgres/kaggle_plots.csv' CSV HEADER
+CREATE TEMP TABLE old_tmdb ON COMMIT DROP AS
+ SELECT mid,substring(url FROM '[^/]+$') AS id, btrim(a.body,E' \r\n\t')=btrim(p.body,E' \r\n\t') AS verified
+ FROM archive a LEFT JOIN a4plot p USING(mid)
+ WHERE src='TMDB v11' AND url LIKE 'https://www.themoviedb.org/movie/%';
+CREATE TEMP TABLE blocked ON COMMIT DROP AS
+ SELECT lab.title_key(f.title) AS k FROM p2.film f JOIN p2.origin o USING(mid) WHERE src='filmdb'
+ UNION SELECT lab.title_key(a.name) FROM p2.alias a JOIN p2.origin o USING(mid) WHERE src='filmdb';
+CREATE UNIQUE INDEX ON blocked(k);
+ANALYZE blocked;
+CREATE TEMP TABLE wiki_raw(yr text,title text,ethnicity text,director text,actors text,genre text,url text,body text) ON COMMIT DROP;
+\copy wiki_raw FROM 'C:/Users/Public/Documents/FilmDB-SQL-sources/wiki_movie_plots_deduped.csv' CSV HEADER WHERE yr BETWEEN '2008' AND '2017'
+CREATE TEMP TABLE wiki ON COMMIT DROP AS
+WITH origins(ethnicity,country) AS (VALUES ('American','United States of America'),('British','United Kingdom'),
+ ('Canadian','Canada'),('Japanese','Japan'),('Chinese','China'),('South_Korean','South Korea'),
+ ('Australian','Australia'),('Russian','Russia'),('Filipino','Philippines'),('Turkish','Turkey'),
+ ('Malaysian','Malaysia'),('Hong Kong','Hong Kong'),('Bollywood','India'),('Tamil','India'),
+ ('Malayalam','India'),('Telugu','India'),('Kannada','India'),('Punjabi','India'),('Marathi','India')
+), keys AS (
+ SELECT r.*,country,lab.title_key(title) AS k FROM wiki_raw r JOIN origins USING(ethnicity)
+), counted AS (
+ SELECT *,count(*) OVER(PARTITION BY k,yr) AS n FROM keys
+)
+SELECT * FROM counted c WHERE n=1 AND length(k)>=3 AND NOT EXISTS(SELECT FROM blocked b WHERE b.k=c.k);
+CREATE UNIQUE INDEX ON wiki(k,yr);
+ANALYZE wiki;
+CREATE TEMP TABLE tmdb_raw(id text,title text,vote_avg text,votes text,status text,release_date text,revenue text,
+ runtime text,adult text,backdrop text,budget text,homepage text,imdb text,lang text,original_title text,
+ overview text,popularity text,poster text,tagline text,genres text,companies text,countries text,languages text,keywords text
+) ON COMMIT DROP;
+\copy tmdb_raw FROM 'C:/Users/Public/Documents/FilmDB-SQL-sources/TMDB_movie_dataset_v11.csv' CSV HEADER WHERE left(release_date,4) BETWEEN '2008' AND '2017' AND status='Released' AND adult='False'
+ANALYZE tmdb_raw;
+CREATE TEMP TABLE matches ON COMMIT DROP AS
+WITH years AS MATERIALIZED (SELECT id,title,votes,left(release_date,4) AS yr,imdb,original_title,
+ overview,genres,countries,lab.title_key(title) AS k FROM tmdb_raw)
+SELECT x.*,w.country,w.director,w.actors,w.url,w.body,
+       count(*) OVER(PARTITION BY k,yr) AS how_many
+FROM years x JOIN wiki w USING(k,yr);
+CREATE TEMP TABLE metadata ON COMMIT DROP AS
+ SELECT x.* FROM matches x WHERE x.how_many=1
+ AND NOT EXISTS(SELECT FROM old_tmdb a WHERE a.id=x.id)
+ AND NOT EXISTS(SELECT FROM blocked b WHERE b.k=lab.title_key(x.original_title))
+ AND x.imdb~'^tt[0-9]+$' AND btrim(x.genres)<>'' AND x.genres NOT LIKE '%TV Movie%'
+ AND length(btrim(x.overview,E' \n\t\r'||chr(160)))>=70 AND x.country=ANY(string_to_array(x.countries,', '))
+ AND x.url LIKE 'https://en.wikipedia.org/wiki/%';
+CREATE TEMP TABLE teams ON COMMIT DROP AS
+ WITH names AS MATERIALIZED (SELECT m.*,lab.credit_names(director) AS dirs,lab.credit_names(actors) AS castlist FROM metadata m)
+ SELECT * FROM names WHERE cardinality(dirs) BETWEEN 1 AND 4 AND cardinality(castlist)>=2;
+CREATE TEMP TABLE eligible ON COMMIT DROP AS
+ SELECT m.*,v.overlap,lab.wiki_id(m.url) AS page
+ FROM teams m CROSS JOIN LATERAL (
+   SELECT count(*) AS overlap FROM
+    (SELECT unnest(lab.plot_terms(m.body)) INTERSECT SELECT unnest(lab.plot_terms(m.overview))) words
+ ) v WHERE v.overlap>=2;
+-- 不跨片合并同名人。按固定优先级逐部排除已经使用过的任一标识，保留来源证据。
+CREATE TEMP TABLE used_keys(k text PRIMARY KEY) ON COMMIT DROP;
+INSERT INTO used_keys SELECT DISTINCT 'P'||lab.title_key(body) FROM a4plot;
+CREATE TABLE lab.reselected_films(mid int PRIMARY KEY,title text,yr int,tmdb text,imdb text,enwiki text,
+ overlap int,directors text,actors text,body text);
+DO $$
+DECLARE x record; signatures text[]; next_id int;
+BEGIN
+ SELECT max(mid)+1 INTO next_id FROM p2.origin WHERE src='filmdb';
+ FOR x IN SELECT * FROM eligible ORDER BY least(overlap,5) DESC,votes::int DESC,id::int LOOP
+   signatures:=ARRAY['T'||x.k,'T'||lab.title_key(coalesce(x.original_title,'')),
+         'I'||x.imdb,'W'||x.page,'M'||x.id,'P'||lab.title_key(x.overview)];
+   CONTINUE WHEN EXISTS(SELECT FROM used_keys WHERE k=ANY(signatures));
+   INSERT INTO used_keys SELECT DISTINCT unnest(signatures);
+   INSERT INTO lab.reselected_films VALUES (next_id,btrim(x.title),x.yr::int,x.id,x.imdb,x.page,
+     x.overlap,array_to_string(x.dirs,'|'),array_to_string(x.castlist[1:5],'|'),btrim(x.overview,E' \t\n\r'||chr(160)));
+   next_id:=next_id+1;
+   EXIT WHEN (SELECT count(*) FROM lab.reselected_films)=1100;
+ END LOOP;
+END $$;
+CREATE TABLE lab.funnel AS
+SELECT (SELECT count(*) FROM wiki) AS wiki_keys,(SELECT count(DISTINCT (k,yr)) FROM matches) AS has_match,
+       (SELECT count(*) FROM matches WHERE how_many=1) AS one_to_one,(SELECT count(*) FROM metadata) AS meta,
+       (SELECT count(*) FROM teams) AS people,(SELECT count(*) FROM eligible) AS overlap,
+       (SELECT count(*) FROM lab.reselected_films) AS kept;
+TABLE lab.funnel;
+CREATE TEMP TABLE expected(mid int PRIMARY KEY,title text,yr int,tmdb text,imdb text,enwiki text,
+ overlap int,directors text,actors text) ON COMMIT DROP;
+\copy expected FROM 'evidence/selection.csv' CSV HEADER
+CREATE TABLE lab.reselection_diff AS
+ SELECT mid,e.title AS expected_title,r.title AS chosen_title,e.tmdb AS expected_tmdb,r.tmdb AS chosen_tmdb
+ FROM lab.reselected_films r FULL JOIN (SELECT * FROM expected WHERE tmdb IS NOT NULL) e USING(mid)
+ LEFT JOIN p2.plot p USING(mid)
+ WHERE (e.title,e.yr,e.tmdb,e.imdb,e.enwiki,e.overlap,e.directors,e.actors,p.body) IS DISTINCT FROM
+       (r.title,r.yr,r.tmdb,r.imdb,r.enwiki,r.overlap,r.directors,r.actors,r.body);
+SELECT count(*) AS different FROM lab.reselection_diff;
+SELECT * FROM lab.reselection_diff ORDER BY mid LIMIT 5;
+WITH unique_verified AS (
+ SELECT id,min(mid) AS mid FROM old_tmdb WHERE verified GROUP BY id HAVING count(*)=1
+)
+SELECT count(*) AS verified_links,count(*) FILTER(WHERE o.mid IS NULL) AS missing_or_wrong
+FROM unique_verified v LEFT JOIN p2.origin o ON o.mid=v.mid AND o.src='tmdb' AND o.external_id=v.id;
+COMMIT;

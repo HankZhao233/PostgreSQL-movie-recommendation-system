@@ -1,0 +1,6 @@
+method,tau,winner
+qfew,0.50,f
+qlast,0.00,f
+qmean,0.50,t
+qvote,0.00,f
+qzero,1.00,f

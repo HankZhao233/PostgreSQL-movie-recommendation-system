@@ -1,0 +1,51 @@
+-- 仅需本轮自带文件。逐片核对新增来源、上映年、导演及演员，查有无错配、漏项。
+\set ON_ERROR_STOP on
+BEGIN;
+CREATE TEMP TABLE manifest(
+ mid int PRIMARY KEY,title text,yr int,tmdb text,imdb text,enwiki text,
+ overlap int,directors text,actors text
+) ON COMMIT DROP;
+\copy manifest FROM 'evidence/selection.csv' CSV HEADER
+CREATE TABLE lab.source_check AS
+WITH ids AS (
+ SELECT mid,max(external_id) FILTER(WHERE src='tmdb') AS tmdb,
+            max(external_id) FILTER(WHERE src='imdb') AS imdb,
+            max(external_id) FILTER(WHERE src='enwiki') AS enwiki FROM p2.origin GROUP BY mid
+), team AS (
+ SELECT mid,array_agg(display_name ORDER BY display_name) FILTER(WHERE role='A') AS actors,
+            array_agg(display_name ORDER BY display_name) FILTER(WHERE role='D') AS directors
+ FROM p2.credit JOIN p2.person USING(pid) GROUP BY mid
+)
+SELECT mid,a.title,a.yr,v.tmdb,v.imdb,v.enwiki,v.overlap,
+   (a.mid IS NULL OR v.mid IS NULL) AS missing,
+   (a.title,a.yr,i.tmdb,i.imdb,i.enwiki) IS DISTINCT FROM
+     (v.title,v.yr,v.tmdb,v.imdb,v.enwiki) AS id_mismatch,
+   t.actors IS DISTINCT FROM ARRAY(SELECT name FROM unnest(string_to_array(v.actors,'|')) name ORDER BY name)
+   OR t.directors IS DISTINCT FROM ARRAY(SELECT name FROM unnest(string_to_array(v.directors,'|')) name ORDER BY name)
+      AS team_mismatch
+FROM p2.added a FULL JOIN manifest v USING(mid) LEFT JOIN ids i USING(mid) LEFT JOIN team t USING(mid);
+ALTER TABLE lab.source_check ADD PRIMARY KEY(mid);
+-- 另核对独立收录的近期片。每一行作为原文读入，保留 JSON 内部的引号和反斜线。
+CREATE TEMP TABLE cn_lines(ord int GENERATED ALWAYS AS IDENTITY,raw text) ON COMMIT DROP;
+\copy cn_lines(raw) FROM 'data/chinese.json' WITH (FORMAT csv, QUOTE E'\x01', DELIMITER E'\x02')
+CREATE TABLE lab.cn_check AS
+WITH src AS (
+ SELECT z.* FROM (SELECT string_agg(raw,E'\n' ORDER BY ord)::jsonb AS doc FROM cn_lines) v
+ CROSS JOIN LATERAL jsonb_to_recordset(doc) z(title text,year int,page text,genres text,directors text,actors text,plot text)
+)
+SELECT mid,s.title,s.year,s.page,
+  (s.title,s.year,s.directors,s.actors,s.plot) IS DISTINCT FROM (m.title,m.yr,m.directors,m.actors,p.body)
+  OR NOT EXISTS (SELECT FROM p2.produced c WHERE c.mid=m.mid AND c.country='China')
+  OR ARRAY(SELECT name FROM unnest(string_to_array(s.genres,'|')) name ORDER BY name)
+      IS DISTINCT FROM ARRAY(SELECT label FROM p2.classified g WHERE g.mid=m.mid ORDER BY label) AS mismatch
+FROM src s FULL JOIN (SELECT * FROM manifest WHERE tmdb IS NULL) m ON s.page=m.enwiki
+LEFT JOIN p2.plot p USING(mid);
+COMMIT;
+TABLE lab.cn_check;
+SELECT tmdb IS NOT NULL AS tmdb_source,count(*) AS n,
+       count(*) FILTER(WHERE missing OR id_mismatch OR team_mismatch) AS failed,
+       min(overlap) AS min_overlap FROM lab.source_check GROUP BY 1;
+SELECT * FROM lab.source_check WHERE missing OR id_mismatch OR team_mismatch;
+-- 例：一个名字可以对应多个 pid；片内编号不能自动推出跨片同一人。
+SELECT a.name,c.pid,c.mid,d.title,d.yr FROM p2.credit c JOIN p2.person_alias a USING(pid)
+JOIN p2.display d USING(mid) WHERE a.name='葛优' AND c.role='A' ORDER BY c.pid,d.yr,c.mid;

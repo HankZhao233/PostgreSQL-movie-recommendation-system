@@ -1,0 +1,44 @@
+\set ON_ERROR_STOP on
+\encoding UTF8
+-- 通过 pg/open.cmd 运行。启动器在首次建库时已执行 00_import.psql。
+\echo 'Task 1 | FilmDB'
+TABLE lab.import_history;
+DO $$
+BEGIN
+ IF (SELECT count(*) FROM lab.import_history WHERE pass IN (1,2)
+     AND films=10310 AND viewers=615 AND ratings=69455) <> 2 OR
+    (SELECT count(*) FROM p2.film f JOIN p2.plot p USING(mid)
+     WHERE NOT EXISTS (SELECT FROM p2.origin o WHERE o.mid=f.mid AND o.src='filmdb')
+       AND btrim(p.body)<>'' AND EXISTS(SELECT FROM p2.classified c WHERE c.mid=f.mid))<>1106
+ THEN RAISE EXCEPTION 'Import or coverage check failed'; END IF;
+END $$;
+\echo 'Task 2 | p2.similar(6208)'
+CREATE TEMP TABLE test_movies AS SELECT * FROM p2.similar(6208);
+TABLE test_movies;
+\echo 'Task 3 | p2.recommend(-1)'
+CREATE TEMP TABLE test_slate AS SELECT * FROM p2.recommend(-1);
+TABLE test_slate;
+DO $$
+BEGIN
+ IF (SELECT count(*) FROM test_movies)<>10 OR
+    (SELECT count(DISTINCT mid) FROM test_movies WHERE mid<>6208)<>10 OR
+    (SELECT mid FROM test_movies ORDER BY similarity DESC,mid LIMIT 1)<>1204
+ THEN RAISE EXCEPTION 'Similarity check failed'; END IF;
+ IF (SELECT count(*) FROM test_slate)<>10 OR (SELECT count(DISTINCT mid) FROM test_slate)<>10
+    OR EXISTS(SELECT FROM test_slate JOIN p2.feedback USING(mid) WHERE uid=-1)
+    OR NOT EXISTS(SELECT FROM test_slate WHERE penalty>0)
+ THEN RAISE EXCEPTION 'Recommendation check failed'; END IF;
+END $$;
+\echo 'Task 4 | lab.ask'
+\ir 10_qa.sql
+DO $$
+BEGIN
+ IF (SELECT array_agg((r->>'mid')::int ORDER BY (r->>'mid')::int)
+     FROM lab.answers a CROSS JOIN LATERAL jsonb_array_elements(a.answer) r WHERE a.qid=1)
+       IS DISTINCT FROM ARRAY[7365] OR
+    (SELECT array_agg((r->>'mid')::int ORDER BY (r->>'mid')::int)
+     FROM lab.answers a CROSS JOIN LATERAL jsonb_array_elements(a.answer) r WHERE a.qid=2)
+       IS DISTINCT FROM ARRAY[976,7158,9033]
+ THEN RAISE EXCEPTION 'Course examples differ'; END IF;
+END $$;
+\echo 'PASS | FilmDB tasks 1-4'

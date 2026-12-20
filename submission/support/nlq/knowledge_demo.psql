@@ -1,0 +1,22 @@
+\set ON_ERROR_STOP on
+\encoding UTF8
+\ir engine.sql
+BEGIN;
+CREATE TEMP TABLE bank(bid int PRIMARY KEY,example text UNIQUE,op text,v vector(1024));
+CREATE TEMP TABLE requests(id int PRIMARY KEY,q text,v vector(1024),probs jsonb);
+\copy bank FROM 'out/qa4-kb-forms.csv' CSV
+\copy requests FROM 'out/qa4-kb-live.csv' CSV
+\ir knowledge_search.sql
+\ir knowledge_rank.sql
+CREATE TEMP VIEW responses AS
+WITH choices AS (
+ SELECT id,q,k.op AS pred,k.score AS p,qa4.fields(q) AS x,nullif(k.op,'reject') AS op
+ FROM requests JOIN kb_rank k USING(id) WHERE k.w=0.25 AND k.pos=1
+), examples AS (
+ SELECT id,string_agg(example||' → '||op,' / ' ORDER BY dist,bid) AS examples
+ FROM neighbors GROUP BY id
+)
+SELECT c.*,e.examples,r.stmt,r.ans FROM choices c JOIN examples e USING(id)
+CROSS JOIN LATERAL qa4.execute_plan(c.op,c.x) r;
+\copy (SELECT * FROM responses ORDER BY id) TO 'out/qa4-demo-out.csv' CSV HEADER
+ROLLBACK;

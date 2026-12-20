@@ -1,0 +1,71 @@
+/******** QUERY *********/
+BEGIN;
+/************************/
+
+BEGIN
+/******** QUERY *********/
+SET LOCAL work_mem='64MB';
+/************************/
+
+SET
+/******** QUERY *********/
+CREATE TEMP TABLE reference_slates(
+ win int, task text, signal text, a int, l float8, b int, uid int, ids text,
+ ndcg float8, hits int, low int, relevant int, PRIMARY KEY(win,task,signal,a,l,b,uid)
+) ON COMMIT DROP;
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+COPY  reference_slates FROM STDIN CSV HEADER
+/************************/
+
+COPY 106599
+/******** QUERY *********/
+ANALYZE reference_slates;
+/************************/
+
+ANALYZE
+/******** QUERY *********/
+CREATE TEMP TABLE differences ON COMMIT DROP AS
+WITH actual AS (
+ SELECT win,u.task,p.signal,p.a,p.l,p.b,uid,slate,ndcg,hits,low,relevant
+ FROM (TABLE lab.dev UNION ALL TABLE lab.review) u JOIN lab.param p USING(pid)
+), joined AS (
+ SELECT win,task,signal,a,l,b,uid,
+      CASE WHEN r.uid IS NULL THEN 'extra' WHEN q.uid IS NULL THEN 'missing'
+           WHEN string_to_array(r.ids,',')::int[] IS DISTINCT FROM q.slate THEN 'order'
+           WHEN abs(r.ndcg-q.ndcg)>1e-10 OR (r.hits,r.low,r.relevant) IS DISTINCT FROM (q.hits,q.low,q.relevant)
+             THEN 'metrics' ELSE 'same' END AS state,
+      string_to_array(r.ids,',')::int[] AS expected,q.slate AS observed,
+      r.ndcg AS reference_ndcg,q.ndcg AS measured_ndcg
+ FROM reference_slates r FULL JOIN actual q USING(win,task,signal,a,l,b,uid)
+)
+SELECT * FROM joined;
+/************************/
+
+SELECT 106599
+/******** QUERY *********/
+SELECT state,count(*) AS lists, sum(cardinality(observed)) AS measured_slots,
+       max(abs(measured_ndcg-reference_ndcg)) AS max_ndcg_error
+FROM differences GROUP BY state ORDER BY state;
+/************************/
+
+ state | lists  | measured_slots | max_ndcg_error 
+-------+--------+----------------+----------------
+ same  | 106599 |        1065990 |              0
+(1 row)
+
+/******** QUERY *********/
+SELECT * FROM differences WHERE state<>'same' ORDER BY win,signal,a,l,b,uid LIMIT 10;
+/************************/
+
+ win | task | signal | a | l | b | uid | state | expected | observed | reference_ndcg | measured_ndcg 
+-----+------+--------+---+---+---+-----+-------+----------+----------+----------------+---------------
+(0 rows)
+
+/******** QUERY *********/
+ROLLBACK;
+/************************/
+
+ROLLBACK

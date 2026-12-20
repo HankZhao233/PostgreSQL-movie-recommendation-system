@@ -1,0 +1,11 @@
+-- 联调或快速重现。自己做实验时建议在 validate.psql 之后单独停下来写预测。
+\set ON_ERROR_STOP on
+\ir 01_audit.sql
+\ir 02_similar.sql
+\ir 03_recommend.sql
+\ir 04_threshold.sql
+\ir validate.psql
+\ir review.psql
+\ir 07_scores.sql
+\ir 07_nearest.sql
+\ir status.sql

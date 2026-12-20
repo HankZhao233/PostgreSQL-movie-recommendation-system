@@ -1,0 +1,9 @@
+arch,stage,hits,both_ok,yes_first,no_first,chose_first,max_difference,old_test_intent_hits,fields_match
+pos,control,24,0,12,12,24,0.33148372173309326,49,t
+pos,frozen,24,0,12,12,24,0.38653987646102905,47,t
+pos,paired,21,9,21,0,45,0.9961626529693604,52,t
+rule,cue,24,0,12,12,24,,,t
+rule,scope,48,24,24,24,24,,,t
+set,control,24,0,12,12,24,2.384185791015625e-07,50,t
+set,frozen,24,0,12,12,24,1.2665987014770508e-07,50,t
+set,paired,24,0,12,12,24,1.7881393432617188e-07,49,t

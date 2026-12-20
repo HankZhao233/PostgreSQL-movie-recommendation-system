@@ -1,0 +1,2 @@
+\set live true
+\ir qwen4.psql

@@ -1,0 +1,14 @@
+\set ON_ERROR_STOP on
+\encoding UTF8
+BEGIN;
+\ir engine.sql
+\ir qwen4_guard.psql
+SET LOCAL statement_timeout='15s';
+CREATE TEMP TABLE requests(id int PRIMARY KEY,q text,method text,tau float8,pred text,p float8);
+\copy requests FROM 'out/qa4-demo-in.csv' CSV
+CREATE TEMP VIEW checked AS
+ SELECT id,q,pred,p,qa4.fields(q) x,pg_temp.unknown_region(q) unknown_region,
+        pg_temp.checked_op(pred,pg_temp.constraint_op(q),pg_temp.unknown_region(q),true,true) op
+ FROM requests;
+\copy (SELECT b.*,r.stmt,r.ans FROM checked b CROSS JOIN LATERAL qa4.execute_plan(b.op,b.x) r ORDER BY b.id) TO 'out/qa4-demo-out.csv' CSV HEADER
+ROLLBACK;

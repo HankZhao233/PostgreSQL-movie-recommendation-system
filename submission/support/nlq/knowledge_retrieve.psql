@@ -1,0 +1,16 @@
+\set ON_ERROR_STOP on
+\encoding UTF8
+BEGIN;
+CREATE TEMP TABLE bank(bid int PRIMARY KEY,example text UNIQUE,op text,v vector(1024));
+CREATE TEMP TABLE requests(id int PRIMARY KEY,q text,v vector(1024),probs jsonb);
+\copy bank FROM 'out/qa4-kb-bank.csv' CSV
+\copy requests FROM 'out/qa4-kb-queries.csv' CSV
+\ir knowledge_search.sql
+\copy (SELECT * FROM neighbors ORDER BY id,dist,bid) TO 'out/qa4-kb-neighbors.csv' CSV HEADER
+DROP TABLE neighbors;
+TRUNCATE bank,requests;
+\copy bank FROM 'out/qa4-kb-forms.csv' CSV
+\copy requests FROM 'out/qa4-kb-short.csv' CSV
+\ir knowledge_search.sql
+\copy (SELECT * FROM neighbors ORDER BY id,dist,bid) TO 'out/qa4-kb-masked.csv' CSV HEADER
+ROLLBACK;

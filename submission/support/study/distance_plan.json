@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "task": "Plot-only cold start. Use cold_split, avoid viewed items, and use the identical candidate pool, parameter grid and tie rule in both arms.",
+  "signals": {
+    "C": "1 - (x <=> y)",
+    "E": "1 - (x <-> y)",
+    "Q": "1 - (x <-> y)^2/2"
+  },
+  "order": "two letters denote the softmax signal, then the value being averaged",
+  "fixed": [
+    "CC",
+    "QQ",
+    "EC",
+    "CE",
+    "EE"
+  ],
+  "tuning": [
+    "CC",
+    "EE"
+  ],
+  "parameters": "Each tuned method uses the beta x gamma grid from plan.json. Fixed methods use baseline_plot.",
+  "metric": "Maximize mean of the three window means of NDCG@10. Tie-break by lower known low-rating count, then ascending beta and gamma.",
+  "review": "Lock both winners in distance/locked.json before accessing the last period. Run the five fixed controls plus the selected pair. This is an exploratory reuse of the previous 2015-2018 cohort.",
+  "contrast": "EE minus CC at the defaults is primary. Also report QQ as a numeric control, EC/CE as mechanism checks, and each method at its own locked parameters. Paired user bootstrap, 5000 draws using the original plan seed.",
+  "policy": "Do not change the live recommendation formula on the basis of this historical sensitivity analysis."
+}

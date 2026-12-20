@@ -1,0 +1,31 @@
+uid,pos,mid,title,route,score,support,penalty,likes
+-5,1,99,The Shawshank Redemption,cf,0,0,0,274
+-5,2,207,Forrest Gump,cf,0,0,0,249
+-5,3,321,The Silence of the Lambs,cf,0,0,0,225
+-5,4,1216,The Matrix,cf,0,0,0,222
+-5,5,10305,哪吒之魔童闹海,plot,0.6219639487352493,0.6219639487352493,0,0
+-5,6,95,Star Wars,cf,0,0,0,201
+-5,7,2570,Fight Club,cf,0,0,0,179
+-5,8,88,Schindler's List,cf,0,0,0,175
+-5,9,2917,The Empire Strikes Back,cf,0,0,0,168
+-5,10,274,Braveheart,cf,0,0,0,166
+-3,1,7781,Disclosure,negative_cf,0,0,0,25
+-3,2,7824,Eraser,negative_cf,0,0,0,21
+-3,3,1172,The River Wild,negative_cf,0,0,0,15
+-3,4,7731,Congo,negative_cf,0,0,0,13
+-3,5,6008,Nixon,negative_cf,0,0,0,12
+-3,6,6375,Dolores Claiborne,negative_cf,0,0,0,9
+-3,7,7089,The Secret Garden,negative_cf,0,0,0,9
+-3,8,659,Nobody's Fool,negative_cf,0,0,0,8
+-3,9,1392,Jean de Florette,negative_cf,0,0,0,8
+-3,10,631,Mister Roberts,negative_cf,0,0,0,7
+-2,1,99,The Shawshank Redemption,popularity,0,0,0,274
+-2,2,207,Forrest Gump,popularity,0,0,0,249
+-2,3,321,The Silence of the Lambs,popularity,0,0,0,225
+-2,4,1216,The Matrix,popularity,0,0,0,222
+-2,5,95,Star Wars,popularity,0,0,0,201
+-2,6,2570,Fight Club,popularity,0,0,0,179
+-2,7,88,Schindler's List,popularity,0,0,0,175
+-2,8,2917,The Empire Strikes Back,popularity,0,0,0,168
+-2,9,274,Braveheart,popularity,0,0,0,166
+-2,10,711,Raiders of the Lost Ark,popularity,0,0,0,163

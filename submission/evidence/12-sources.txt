@@ -1,0 +1,445 @@
+/******** QUERY *********/
+BEGIN;
+/************************/
+
+BEGIN
+/******** QUERY *********/
+CREATE TEMP TABLE manifest(
+ mid int PRIMARY KEY,title text,yr int,tmdb text,imdb text,enwiki text,
+ overlap int,directors text,actors text
+) ON COMMIT DROP;
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+COPY  manifest FROM STDIN CSV HEADER
+/************************/
+
+COPY 1106
+/******** QUERY *********/
+CREATE TABLE lab.source_check AS
+WITH ids AS (
+ SELECT mid,max(external_id) FILTER(WHERE src='tmdb') AS tmdb,
+            max(external_id) FILTER(WHERE src='imdb') AS imdb,
+            max(external_id) FILTER(WHERE src='enwiki') AS enwiki FROM p2.origin GROUP BY mid
+), team AS (
+ SELECT mid,array_agg(display_name ORDER BY display_name) FILTER(WHERE role='A') AS actors,
+            array_agg(display_name ORDER BY display_name) FILTER(WHERE role='D') AS directors
+ FROM p2.credit JOIN p2.person USING(pid) GROUP BY mid
+)
+SELECT mid,a.title,a.yr,v.tmdb,v.imdb,v.enwiki,v.overlap,
+   (a.mid IS NULL OR v.mid IS NULL) AS missing,
+   (a.title,a.yr,i.tmdb,i.imdb,i.enwiki) IS DISTINCT FROM
+     (v.title,v.yr,v.tmdb,v.imdb,v.enwiki) AS id_mismatch,
+   t.actors IS DISTINCT FROM ARRAY(SELECT name FROM unnest(string_to_array(v.actors,'|')) name ORDER BY name)
+   OR t.directors IS DISTINCT FROM ARRAY(SELECT name FROM unnest(string_to_array(v.directors,'|')) name ORDER BY name)
+      AS team_mismatch
+FROM p2.added a FULL JOIN manifest v USING(mid) LEFT JOIN ids i USING(mid) LEFT JOIN team t USING(mid);
+/************************/
+
+SELECT 1106
+/******** QUERY *********/
+ALTER TABLE lab.source_check ADD PRIMARY KEY(mid);
+/************************/
+
+ALTER TABLE
+/******** QUERY *********/
+CREATE TEMP TABLE cn_lines(ord int GENERATED ALWAYS AS IDENTITY,raw text) ON COMMIT DROP;
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+COPY  cn_lines ( raw ) FROM STDIN WITH (FORMAT csv, QUOTE E'\x01', DELIMITER E'\x02')
+/************************/
+
+COPY 56
+/******** QUERY *********/
+CREATE TABLE lab.cn_check AS
+WITH src AS (
+ SELECT z.* FROM (SELECT string_agg(raw,E'\n' ORDER BY ord)::jsonb AS doc FROM cn_lines) v
+ CROSS JOIN LATERAL jsonb_to_recordset(doc) z(title text,year int,page text,genres text,directors text,actors text,plot text)
+)
+SELECT mid,s.title,s.year,s.page,
+  (s.title,s.year,s.directors,s.actors,s.plot) IS DISTINCT FROM (m.title,m.yr,m.directors,m.actors,p.body)
+  OR NOT EXISTS (SELECT FROM p2.produced c WHERE c.mid=m.mid AND c.country='China')
+  OR ARRAY(SELECT name FROM unnest(string_to_array(s.genres,'|')) name ORDER BY name)
+      IS DISTINCT FROM ARRAY(SELECT label FROM p2.classified g WHERE g.mid=m.mid ORDER BY label) AS mismatch
+FROM src s FULL JOIN (SELECT * FROM manifest WHERE tmdb IS NULL) m ON s.page=m.enwiki
+LEFT JOIN p2.plot p USING(mid);
+/************************/
+
+SELECT 6
+/******** QUERY *********/
+COMMIT;
+/************************/
+
+COMMIT
+/******** QUERY *********/
+TABLE lab.cn_check;
+/************************/
+
+  mid  |        title         | year |                 page                 | mismatch 
+-------+----------------------+------+--------------------------------------+----------
+ 10305 | 哪吒之魔童闹海       | 2025 | Ne_Zha_2                             | f
+ 10306 | 唐探1900             | 2025 | Detective_Chinatown_1900             | f
+ 10307 | 南京照相馆           | 2025 | Dead_to_Rights_(film)                | f
+ 10308 | 封神第二部：战火西岐 | 2025 | Creation_of_the_Gods_II:_Demon_Force | f
+ 10309 | 热辣滚烫             | 2024 | YOLO_(film)                          | f
+ 10310 | 罗小黑战记2          | 2025 | The_Legend_of_Hei_2                  | f
+(6 rows)
+
+/******** QUERY *********/
+SELECT tmdb IS NOT NULL AS tmdb_source,count(*) AS n,
+       count(*) FILTER(WHERE missing OR id_mismatch OR team_mismatch) AS failed,
+       min(overlap) AS min_overlap FROM lab.source_check GROUP BY 1;
+/************************/
+
+ tmdb_source |  n   | failed | min_overlap 
+-------------+------+--------+-------------
+ f           |    6 |      0 |            
+ t           | 1100 |      0 |           5
+(2 rows)
+
+/******** QUERY *********/
+SELECT * FROM lab.source_check WHERE missing OR id_mismatch OR team_mismatch;
+/************************/
+
+ mid | title | yr | tmdb | imdb | enwiki | overlap | missing | id_mismatch | team_mismatch 
+-----+-------+----+------+------+--------+---------+---------+-------------+---------------
+(0 rows)
+
+/******** QUERY *********/
+SELECT a.name,c.pid,c.mid,d.title,d.yr FROM p2.credit c JOIN p2.person_alias a USING(pid)
+JOIN p2.display d USING(mid) WHERE a.name='葛优' AND c.role='A' ORDER BY c.pid,d.yr,c.mid;
+/************************/
+
+ name |  pid   | mid  |   title    |  yr  
+------+--------+------+------------+------
+ 葛优 | f16133 | 9011 | 霸王别姬   | 1993
+ 葛优 | f16133 |  976 | 私人订制   | 2013
+ 葛优 | f5037  | 9002 | 活着       | 1994
+ 葛优 | f5037  | 7161 | 有话好好说 | 1997
+ 葛优 | f5037  | 7158 | 天下无贼   | 2004
+ 葛优 | f5037  | 9033 | 非诚勿扰   | 2008
+ 葛优 | f5037  |  980 | 让子弹飞   | 2010
+ 葛优 | f5037  | 9105 | 赵氏孤儿   | 2010
+ 葛优 | f5037  | 7911 | 一步之遥   | 2014
+(9 rows)
+
+/******** QUERY *********/
+BEGIN;
+/************************/
+
+BEGIN
+/******** QUERY *********/
+SET LOCAL work_mem='96MB';
+/************************/
+
+SET
+/******** QUERY *********/
+CREATE OR REPLACE FUNCTION lab.title_key(s text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT AS $$
+ -- pg_unicode_fast 会将某些附标归入字母。旧匹配键舍去这类附标。
+ -- 下列范围取自 Unicode 16 的 U+0900 至 U+0DFF 中 General Category 为 M 的字符。
+ -- 仅用于复现本批数据的保守排重规则。原文保留，键相同不能证明是同一部片。
+ SELECT regexp_replace(
+   regexp_replace(casefold(normalize(s,NFKC) COLLATE "pg_unicode_fast"),'[^[:alnum:]]+','','g') COLLATE "C",
+   U&'[\0900-\0903\093A-\093C\093E-\094F\0951-\0957\0962-\0963\0981-\0983\09BC\09BE-\09C4\09C7-\09C8\09CB-\09CD\09D7\09E2-\09E3\09FE'
+   || U&'\0A01-\0A03\0A3C\0A3E-\0A42\0A47-\0A48\0A4B-\0A4D\0A51\0A70-\0A71\0A75\0A81-\0A83\0ABC\0ABE-\0AC5\0AC7-\0AC9\0ACB-\0ACD\0AE2-\0AE3\0AFA-\0AFF'
+   || U&'\0B01-\0B03\0B3C\0B3E-\0B44\0B47-\0B48\0B4B-\0B4D\0B55-\0B57\0B62-\0B63\0B82\0BBE-\0BC2\0BC6-\0BC8\0BCA-\0BCD\0BD7'
+   || U&'\0C00-\0C04\0C3C\0C3E-\0C44\0C46-\0C48\0C4A-\0C4D\0C55-\0C56\0C62-\0C63\0C81-\0C83\0CBC\0CBE-\0CC4\0CC6-\0CC8\0CCA-\0CCD\0CD5-\0CD6\0CE2-\0CE3\0CF3'
+   || U&'\0D00-\0D03\0D3B-\0D3C\0D3E-\0D44\0D46-\0D48\0D4A-\0D4D\0D57\0D62-\0D63\0D81-\0D83\0DCA\0DCF-\0DD4\0DD6\0DD8-\0DDF\0DF2-\0DF3]',
+   '','g')
+$$;
+/************************/
+
+CREATE FUNCTION
+/******** QUERY *********/
+CREATE OR REPLACE FUNCTION lab.plot_terms(s text) RETURNS text[]
+LANGUAGE sql IMMUTABLE STRICT AS $$
+ SELECT array_agg(DISTINCT x[1]) FROM regexp_matches(lower(s COLLATE "pg_unicode_fast") COLLATE "C",'[a-z]{5,}','g') AS x
+ WHERE x[1]<>ALL(string_to_array('which their about other where there after first while being before through without during against family himself herself between later finds woman young mother father would could arrives group another years again story decides people takes wants starts friend friends',' '))
+$$;
+/************************/
+
+CREATE FUNCTION
+/******** QUERY *********/
+CREATE OR REPLACE FUNCTION lab.credit_names(raw text) RETURNS text[]
+LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE x text; names text[]:='{}'; n int;
+BEGIN
+ FOREACH x IN ARRAY regexp_split_to_array(coalesce(raw,''),E'[\\r\\n;,]|\\s+(and|&)\\s+') LOOP
+    x:=btrim(x,E' \t\n\r');
+    CONTINUE WHEN x='';
+    x:=regexp_replace(x,'^(and|with|voices|y)\s+','');
+    n:=cardinality(names);
+    IF cardinality(regexp_split_to_array(x,'\s+'))>5 OR x~*'\m(follows|compete|brothers|as|they)\M' THEN RETURN NULL;
+    ELSIF x IN ('Jr.','Jr','Sr.','Sr','II','III') AND n>0 THEN names[n]:=names[n]||' '||x;
+    ELSIF length(x) NOT BETWEEN 2 AND 48 OR (x COLLATE "pg_unicode_fast")!~'^[[:alnum:]_ .''’À-ž-]+$'
+       OR x~*'[0-9]|\m(unknown|director|actor|cast|voice|featuring|starring|various|guest|himself|herself|credited)\M'
+    THEN RETURN NULL;
+    ELSE names:=array_append(names,x); END IF;
+ END LOOP;
+ RETURN ARRAY(SELECT v FROM unnest(names) WITH ORDINALITY z(v,idx) GROUP BY v ORDER BY min(idx));
+END $$;
+/************************/
+
+CREATE FUNCTION
+/******** QUERY *********/
+CREATE OR REPLACE FUNCTION lab.wiki_id(url text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT AS $$
+ SELECT convert_from(string_agg(CASE WHEN length(m[1])=3 THEN decode(substr(m[1],2),'hex')
+          ELSE convert_to(m[1],'UTF8') END,''::bytea ORDER BY ord),'UTF8')
+ FROM regexp_matches(substr(url,length('https://en.wikipedia.org/wiki/')+1),'(%[0-9A-Fa-f]{2}|.)','g')
+ WITH ORDINALITY z(m,ord)
+$$;
+/************************/
+
+CREATE FUNCTION
+/******** QUERY *********/
+CREATE TEMP TABLE archive(mid int,title text,country text,yr text,duration text,src text,source_title text,
+    source_year text,url text,body text,rule text) ON COMMIT DROP;
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TEMP TABLE a4plot(mid int PRIMARY KEY,body text) ON COMMIT DROP;
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+COPY  archive FROM STDIN CSV HEADER
+/************************/
+
+COPY 8806
+/******** QUERY *********/
+COPY  a4plot FROM STDIN CSV HEADER
+/************************/
+
+COPY 8300
+/******** QUERY *********/
+CREATE TEMP TABLE old_tmdb ON COMMIT DROP AS
+ SELECT mid,substring(url FROM '[^/]+$') AS id, btrim(a.body,E' \r\n\t')=btrim(p.body,E' \r\n\t') AS verified
+ FROM archive a LEFT JOIN a4plot p USING(mid)
+ WHERE src='TMDB v11' AND url LIKE 'https://www.themoviedb.org/movie/%';
+/************************/
+
+SELECT 8428
+/******** QUERY *********/
+CREATE TEMP TABLE blocked ON COMMIT DROP AS
+ SELECT lab.title_key(f.title) AS k FROM p2.film f JOIN p2.origin o USING(mid) WHERE src='filmdb'
+ UNION SELECT lab.title_key(a.name) FROM p2.alias a JOIN p2.origin o USING(mid) WHERE src='filmdb';
+/************************/
+
+SELECT 11846
+/******** QUERY *********/
+CREATE UNIQUE INDEX ON blocked(k);
+/************************/
+
+CREATE INDEX
+/******** QUERY *********/
+ANALYZE blocked;
+/************************/
+
+ANALYZE
+/******** QUERY *********/
+CREATE TEMP TABLE wiki_raw(yr text,title text,ethnicity text,director text,actors text,genre text,url text,body text) ON COMMIT DROP;
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+COPY  wiki_raw FROM STDIN CSV HEADER WHERE yr BETWEEN '2008' AND '2017'
+/************************/
+
+COPY 8089
+/******** QUERY *********/
+CREATE TEMP TABLE wiki ON COMMIT DROP AS
+WITH origins(ethnicity,country) AS (VALUES ('American','United States of America'),('British','United Kingdom'),
+ ('Canadian','Canada'),('Japanese','Japan'),('Chinese','China'),('South_Korean','South Korea'),
+ ('Australian','Australia'),('Russian','Russia'),('Filipino','Philippines'),('Turkish','Turkey'),
+ ('Malaysian','Malaysia'),('Hong Kong','Hong Kong'),('Bollywood','India'),('Tamil','India'),
+ ('Malayalam','India'),('Telugu','India'),('Kannada','India'),('Punjabi','India'),('Marathi','India')
+), keys AS (
+ SELECT r.*,country,lab.title_key(title) AS k FROM wiki_raw r JOIN origins USING(ethnicity)
+), counted AS (
+ SELECT *,count(*) OVER(PARTITION BY k,yr) AS n FROM keys
+)
+SELECT * FROM counted c WHERE n=1 AND length(k)>=3 AND NOT EXISTS(SELECT FROM blocked b WHERE b.k=c.k);
+/************************/
+
+SELECT 6086
+/******** QUERY *********/
+CREATE UNIQUE INDEX ON wiki(k,yr);
+/************************/
+
+CREATE INDEX
+/******** QUERY *********/
+ANALYZE wiki;
+/************************/
+
+ANALYZE
+/******** QUERY *********/
+CREATE TEMP TABLE tmdb_raw(id text,title text,vote_avg text,votes text,status text,release_date text,revenue text,
+ runtime text,adult text,backdrop text,budget text,homepage text,imdb text,lang text,original_title text,
+ overview text,popularity text,poster text,tagline text,genres text,companies text,countries text,languages text,keywords text
+) ON COMMIT DROP;
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+COPY  tmdb_raw FROM STDIN CSV HEADER WHERE left(release_date,4) BETWEEN '2008' AND '2017' AND status='Released' AND adult='False'
+/************************/
+
+COPY 240378
+/******** QUERY *********/
+ANALYZE tmdb_raw;
+/************************/
+
+ANALYZE
+/******** QUERY *********/
+CREATE TEMP TABLE matches ON COMMIT DROP AS
+WITH years AS MATERIALIZED (SELECT id,title,votes,left(release_date,4) AS yr,imdb,original_title,
+ overview,genres,countries,lab.title_key(title) AS k FROM tmdb_raw)
+SELECT x.*,w.country,w.director,w.actors,w.url,w.body,
+       count(*) OVER(PARTITION BY k,yr) AS how_many
+FROM years x JOIN wiki w USING(k,yr);
+/************************/
+
+SELECT 4673
+/******** QUERY *********/
+CREATE TEMP TABLE metadata ON COMMIT DROP AS
+ SELECT x.* FROM matches x WHERE x.how_many=1
+ AND NOT EXISTS(SELECT FROM old_tmdb a WHERE a.id=x.id)
+ AND NOT EXISTS(SELECT FROM blocked b WHERE b.k=lab.title_key(x.original_title))
+ AND x.imdb~'^tt[0-9]+$' AND btrim(x.genres)<>'' AND x.genres NOT LIKE '%TV Movie%'
+ AND length(btrim(x.overview,E' \n\t\r'||chr(160)))>=70 AND x.country=ANY(string_to_array(x.countries,', '))
+ AND x.url LIKE 'https://en.wikipedia.org/wiki/%';
+/************************/
+
+SELECT 3569
+/******** QUERY *********/
+CREATE TEMP TABLE teams ON COMMIT DROP AS
+ WITH names AS MATERIALIZED (SELECT m.*,lab.credit_names(director) AS dirs,lab.credit_names(actors) AS castlist FROM metadata m)
+ SELECT * FROM names WHERE cardinality(dirs) BETWEEN 1 AND 4 AND cardinality(castlist)>=2;
+/************************/
+
+SELECT 2778
+/******** QUERY *********/
+CREATE TEMP TABLE eligible ON COMMIT DROP AS
+ SELECT m.*,v.overlap,lab.wiki_id(m.url) AS page
+ FROM teams m CROSS JOIN LATERAL (
+   SELECT count(*) AS overlap FROM
+    (SELECT unnest(lab.plot_terms(m.body)) INTERSECT SELECT unnest(lab.plot_terms(m.overview))) words
+ ) v WHERE v.overlap>=2;
+/************************/
+
+SELECT 2466
+/******** QUERY *********/
+CREATE TEMP TABLE used_keys(k text PRIMARY KEY) ON COMMIT DROP;
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+INSERT INTO used_keys SELECT DISTINCT 'P'||lab.title_key(body) FROM a4plot;
+/************************/
+
+INSERT 0 8299
+/******** QUERY *********/
+CREATE TABLE lab.reselected_films(mid int PRIMARY KEY,title text,yr int,tmdb text,imdb text,enwiki text,
+ overlap int,directors text,actors text,body text);
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+DO $$
+DECLARE x record; signatures text[]; next_id int;
+BEGIN
+ SELECT max(mid)+1 INTO next_id FROM p2.origin WHERE src='filmdb';
+ FOR x IN SELECT * FROM eligible ORDER BY least(overlap,5) DESC,votes::int DESC,id::int LOOP
+   signatures:=ARRAY['T'||x.k,'T'||lab.title_key(coalesce(x.original_title,'')),
+         'I'||x.imdb,'W'||x.page,'M'||x.id,'P'||lab.title_key(x.overview)];
+   CONTINUE WHEN EXISTS(SELECT FROM used_keys WHERE k=ANY(signatures));
+   INSERT INTO used_keys SELECT DISTINCT unnest(signatures);
+   INSERT INTO lab.reselected_films VALUES (next_id,btrim(x.title),x.yr::int,x.id,x.imdb,x.page,
+     x.overlap,array_to_string(x.dirs,'|'),array_to_string(x.castlist[1:5],'|'),btrim(x.overview,E' \t\n\r'||chr(160)));
+   next_id:=next_id+1;
+   EXIT WHEN (SELECT count(*) FROM lab.reselected_films)=1100;
+ END LOOP;
+END $$;
+/************************/
+
+DO
+/******** QUERY *********/
+CREATE TABLE lab.funnel AS
+SELECT (SELECT count(*) FROM wiki) AS wiki_keys,(SELECT count(DISTINCT (k,yr)) FROM matches) AS has_match,
+       (SELECT count(*) FROM matches WHERE how_many=1) AS one_to_one,(SELECT count(*) FROM metadata) AS meta,
+       (SELECT count(*) FROM teams) AS people,(SELECT count(*) FROM eligible) AS overlap,
+       (SELECT count(*) FROM lab.reselected_films) AS kept;
+/************************/
+
+SELECT 1
+/******** QUERY *********/
+TABLE lab.funnel;
+/************************/
+
+ wiki_keys | has_match | one_to_one | meta | people | overlap | kept 
+-----------+-----------+------------+------+--------+---------+------
+      6086 |      4458 |       4293 | 3569 |   2778 |    2466 | 1100
+(1 row)
+
+/******** QUERY *********/
+CREATE TEMP TABLE expected(mid int PRIMARY KEY,title text,yr int,tmdb text,imdb text,enwiki text,
+ overlap int,directors text,actors text) ON COMMIT DROP;
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+COPY  expected FROM STDIN CSV HEADER
+/************************/
+
+COPY 1106
+/******** QUERY *********/
+CREATE TABLE lab.reselection_diff AS
+ SELECT mid,e.title AS expected_title,r.title AS chosen_title,e.tmdb AS expected_tmdb,r.tmdb AS chosen_tmdb
+ FROM lab.reselected_films r FULL JOIN (SELECT * FROM expected WHERE tmdb IS NOT NULL) e USING(mid)
+ LEFT JOIN p2.plot p USING(mid)
+ WHERE (e.title,e.yr,e.tmdb,e.imdb,e.enwiki,e.overlap,e.directors,e.actors,p.body) IS DISTINCT FROM
+       (r.title,r.yr,r.tmdb,r.imdb,r.enwiki,r.overlap,r.directors,r.actors,r.body);
+/************************/
+
+SELECT 0
+/******** QUERY *********/
+SELECT count(*) AS different FROM lab.reselection_diff;
+/************************/
+
+ different 
+-----------
+         0
+(1 row)
+
+/******** QUERY *********/
+SELECT * FROM lab.reselection_diff ORDER BY mid LIMIT 5;
+/************************/
+
+ mid | expected_title | chosen_title | expected_tmdb | chosen_tmdb 
+-----+----------------+--------------+---------------+-------------
+(0 rows)
+
+/******** QUERY *********/
+WITH unique_verified AS (
+ SELECT id,min(mid) AS mid FROM old_tmdb WHERE verified GROUP BY id HAVING count(*)=1
+)
+SELECT count(*) AS verified_links,count(*) FILTER(WHERE o.mid IS NULL) AS missing_or_wrong
+FROM unique_verified v LEFT JOIN p2.origin o ON o.mid=v.mid AND o.src='tmdb' AND o.external_id=v.id;
+/************************/
+
+ verified_links | missing_or_wrong 
+----------------+------------------
+           8119 |                0
+(1 row)
+
+/******** QUERY *********/
+COMMIT;
+/************************/
+
+COMMIT

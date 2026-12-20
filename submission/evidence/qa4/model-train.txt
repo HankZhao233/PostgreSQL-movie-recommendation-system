@@ -1,0 +1,10 @@
+cuda 3455 Counter({1: 432, 7: 432, 3: 432, 0: 432, 2: 432, 4: 432, 6: 432, 5: 431}) 146
+{'arch': 'mean', 'seed': 17, 'parameters': 7640, 'train_acc': 1.0, 'seconds': 14.29253830000016}
+{'arch': 'mean', 'seed': 41, 'parameters': 7640, 'train_acc': 1.0, 'seconds': 0.621111500000552}
+{'arch': 'mean', 'seed': 73, 'parameters': 7640, 'train_acc': 1.0, 'seconds': 0.5584739000005357}
+{'arch': 'set', 'seed': 17, 'parameters': 45560, 'train_acc': 1.0, 'seconds': 1.7557297000003018}
+{'arch': 'set', 'seed': 41, 'parameters': 45560, 'train_acc': 1.0, 'seconds': 1.5552893000003678}
+{'arch': 'set', 'seed': 73, 'parameters': 45560, 'train_acc': 1.0, 'seconds': 1.5793684999989637}
+{'arch': 'pos', 'seed': 17, 'parameters': 45560, 'train_acc': 0.9994211792945862, 'seconds': 1.5677618000008806}
+{'arch': 'pos', 'seed': 41, 'parameters': 45560, 'train_acc': 1.0, 'seconds': 1.5444583000007697}
+{'arch': 'pos', 'seed': 73, 'parameters': 45560, 'train_acc': 0.9959479570388794, 'seconds': 1.4817528000003222}

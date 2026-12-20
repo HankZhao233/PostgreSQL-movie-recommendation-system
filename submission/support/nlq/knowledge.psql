@@ -1,0 +1,70 @@
+\set ON_ERROR_STOP on
+\encoding UTF8
+\set kb_experiment true
+\set qwen_experiment true
+CREATE TEMP TABLE neighbors(id int,q text,probs jsonb,bid int,example text,op text,dist float8,
+                            PRIMARY KEY(id,bid));
+\if :{?live_vectors}
+\copy neighbors FROM 'out/qa4-kb-neighbors.csv' CSV HEADER
+\else
+\copy neighbors FROM 'nlq/knowledge-neighbors.csv' CSV HEADER
+\endif
+\ir knowledge_rank.sql
+ALTER TABLE kb_rank RENAME TO full_rank;
+ALTER TABLE neighbors RENAME TO full_neighbors;
+CREATE TEMP TABLE neighbors(LIKE full_neighbors INCLUDING ALL);
+\if :{?live_vectors}
+\copy neighbors FROM 'out/qa4-kb-masked.csv' CSV HEADER
+\else
+\copy neighbors FROM 'nlq/knowledge-masked.csv' CSV HEADER
+\endif
+\ir knowledge_rank.sql
+CREATE TEMP VIEW combined_rank AS
+ SELECT 'kb'::text AS variant,* FROM full_rank UNION ALL SELECT 'form',* FROM kb_rank;
+\ir run.psql
+DO $$ BEGIN
+ IF (SELECT count(*) FROM neighbors)<>630 OR (SELECT count(*) FROM full_neighbors)<>630 OR
+    EXISTS (SELECT id FROM full_neighbors GROUP BY id HAVING count(*)<>5 OR count(DISTINCT probs)<>1) OR
+    EXISTS (SELECT id,q,probs FROM neighbors EXCEPT SELECT id,q,probs FROM full_neighbors) OR
+    EXISTS (SELECT id FROM neighbors GROUP BY id HAVING count(*)<>5 OR count(DISTINCT probs)<>1) OR
+    EXISTS (SELECT FROM neighbors n LEFT JOIN gold g USING(id) WHERE n.q IS DISTINCT FROM g.question)
+ THEN RAISE EXCEPTION 'Question or neighbor mismatch'; END IF;
+END $$;
+CREATE TEMP VIEW kb_tuning AS
+ SELECT method,tau,wrong,miss,loss,row_number() OVER
+ (ORDER BY loss,wrong,substring(method FROM '[0-9]+')::int,tau,method) AS preference
+ FROM choices WHERE cost=0.25 AND method ~ '^(kb|form)[0-9]';
+CREATE TEMP VIEW kb_summary AS
+ SELECT m.method,d.tau,d.wrong AS dev_wrong,d.miss AS dev_miss,d.loss AS dev_loss,
+        d.preference=1 AS selected,m.ok,m.wrong,m.miss,m.correct,m.model_intent,m.loss
+ FROM metrics m JOIN kb_tuning d USING(method)
+ WHERE m.split='test' AND m.mode='tuned';
+CREATE TEMP VIEW kb_results AS
+ SELECT r.method,id,split,question,target,predicted,confidence,accepted,correct,ok,wrong,miss,stmt
+ FROM results r WHERE method ~ '^(kb|form)[0-9]' AND mode='tuned';
+SELECT * FROM kb_summary ORDER BY method;
+SELECT count(*) AS baseline_prediction_changes FROM scores a JOIN scores b USING(id)
+WHERE a.arch='qmean' AND b.arch='kb0' AND a.predicted<>b.predicted;
+\copy (SELECT * FROM kb_summary ORDER BY method) TO 'out/qa4-kb-summary.csv' CSV HEADER
+\copy (SELECT * FROM kb_results ORDER BY id,method) TO 'out/qa4-kb-results.csv' CSV HEADER
+\copy (SELECT * FROM metrics WHERE method ~ '^(kb|form)[0-9]' ORDER BY split,mode,method) TO 'out/qa4-kb-metrics.csv' CSV HEADER
+\copy (SELECT * FROM kb_tuning ORDER BY preference) TO 'out/qa4-kb-tuning.csv' CSV HEADER
+
+-- 固定分类器与门槛，只改变是否参考近邻。仅作事后对照，不参与选参。
+CREATE TEMP VIEW kb_control AS
+WITH runs AS (
+ SELECT method,tau,stmt IS NOT NULL AND gate>=tau AS yes,
+        hit,supported,predicted=target AS matched
+ FROM scored CROSS JOIN (VALUES (0.00),(0.55)) t(tau)
+ WHERE split='test' AND method IN ('kb0','form25')
+), totals AS (
+ SELECT method,tau,count(*) AS n,count(*) FILTER (WHERE supported AND matched) AS intent_hits,
+        count(*) FILTER (WHERE yes AND hit) AS ok,
+        count(*) FILTER (WHERE yes AND NOT hit) AS wrong,
+        count(*) FILTER (WHERE NOT yes AND supported) AS miss
+ FROM runs GROUP BY method,tau
+)
+SELECT *,n-wrong-miss AS correct,wrong+0.25*miss AS loss
+FROM totals ORDER BY tau,method DESC;
+TABLE kb_control;
+\copy (SELECT * FROM kb_control ORDER BY tau,method DESC) TO 'out/qa4-kb-control.csv' CSV HEADER

@@ -1,0 +1,32 @@
+\set qwen_experiment true
+\ir run.psql
+CREATE TEMP TABLE qpolicy AS
+ SELECT method,round(tau,2) AS tau,row_number() OVER (ORDER BY loss,wrong,
+  array_position(ARRAY['qzero','qfew','qvote','qmean','qlast'],method))=1 AS winner
+ FROM choices WHERE cost=0.25 AND method IN ('qzero','qfew','qvote','qmean','qlast');
+CREATE TEMP TABLE rotations(id int,rot int,op text,p float8,runner text,p2 float8,PRIMARY KEY(id,rot));
+\copy rotations FROM 'nlq/qwen-rotations.csv' CSV HEADER
+CREATE TEMP VIEW changes AS
+ SELECT id,g.split,g.question,g.target,count(DISTINCT r.op) AS distinct_ops,
+ count(*) FILTER(WHERE r.op=target) AS intent_hits,
+ string_agg(r.op,',' ORDER BY rot) AS guesses
+ FROM rotations r JOIN gold g USING(id) WHERE rot>=0 GROUP BY id,g.id;
+\copy (SELECT * FROM qpolicy ORDER BY method) TO 'out/qa4-qwen-policy.csv' CSV HEADER
+\copy (SELECT * FROM metrics WHERE method LIKE 'q%' ORDER BY split,mode,method) TO 'out/qa4-qwen-metrics.csv' CSV HEADER
+\copy (SELECT * FROM grid WHERE method LIKE 'q%' ORDER BY cost,method,tau) TO 'out/qa4-qwen-grid.csv' CSV HEADER
+\copy (SELECT * FROM report_rows WHERE method LIKE 'q%' ORDER BY id,mode,method) TO 'out/qa4-qwen-results.csv' CSV HEADER
+\copy (SELECT * FROM changes ORDER BY id) TO 'out/qa4-qwen-changes.csv' CSV HEADER
+\copy (SELECT id,question,method,correct,CASE WHEN accepted THEN ans END AS answer FROM results JOIN qpolicy USING(method) WHERE mode='tuned' AND winner ORDER BY id) TO 'out/qa4-qwen-answers.csv' CSV HEADER
+-- Hold the two operators fixed and widen only the upper bound. No new model call.
+CREATE TEMP VIEW intervention AS
+ SELECT g.id,b.hi,ops.op,jsonb_array_length(z.ans) AS n,z.stmt,z.ans
+ FROM scored g
+ CROSS JOIN LATERAL (VALUES ((g.slots->>'hi')::int),((g.slots->>'hi')::int+1)) AS b(hi)
+ CROSS JOIN LATERAL (VALUES(g.target),(g.op)) AS ops(op)
+ CROSS JOIN LATERAL qa4.execute_plan(ops.op,g.slots||jsonb_build_object('hi',b.hi)) z
+ WHERE g.method='qmean' AND g.split='test' AND g.hit AND g.op<>g.target;
+\copy (SELECT * FROM intervention ORDER BY id,hi,op) TO 'out/qa4-qwen-bounds.csv' CSV HEADER
+SELECT id,hi,op,n FROM intervention ORDER BY id,hi,op;
+TABLE qpolicy;
+SELECT split,method,mode,tau,replied,ok,wrong,miss,false_accept,correct,model_intent,exact_plan,loss FROM metrics WHERE method LIKE 'q%' ORDER BY split,mode,method;
+SELECT split,count(*) FILTER(WHERE distinct_ops>1) AS changed,count(*) AS n FROM changes GROUP BY split;

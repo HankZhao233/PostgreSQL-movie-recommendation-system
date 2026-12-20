@@ -1,0 +1,118 @@
+\set ON_ERROR_STOP on
+\encoding UTF8
+\ir ../pg/10_qa.sql
+\ir engine.sql
+BEGIN;
+CREATE TEMP TABLE gold(id int PRIMARY KEY,split text,question text,target text,slots jsonb,expected jsonb);
+CREATE TEMP TABLE scores(id int REFERENCES gold,arch text,predicted text,confidence float8,runner text,second_score float8,PRIMARY KEY(id,arch));
+\copy gold FROM 'nlq/gold.csv' CSV
+\copy scores FROM 'nlq/scores.csv' CSV
+DO $$ BEGIN
+ IF (SELECT count(*) FROM gold)<>126 OR (SELECT count(*) FROM scores)<>126*12 THEN RAISE EXCEPTION 'incomplete inputs'; END IF;
+END $$;
+\if :{?qwen_experiment}
+\copy scores FROM 'nlq/qwen-scores.csv' CSV
+\copy scores FROM 'nlq/probe-scores.csv' CSV
+DO $$ BEGIN
+ IF (SELECT count(*) FROM scores WHERE arch IN ('qzero','qfew','qvote','qmean','qlast'))<>630 THEN RAISE EXCEPTION 'incomplete Qwen inputs'; END IF;
+END $$;
+\endif
+\if :{?kb_experiment}
+INSERT INTO scores
+SELECT a.id,a.variant||(100*a.w)::int,a.op,a.score,b.op,b.score
+FROM combined_rank a JOIN combined_rank b USING(id,w,variant)
+WHERE a.pos=1 AND b.pos=2 AND (a.w>0 OR a.variant='kb');
+\endif
+CREATE TEMP TABLE inputs AS SELECT id,question,qa4.fields(question) AS x,qa4.cue(question) AS cue FROM gold;
+CREATE TEMP TABLE guesses AS
+ SELECT i.*,m.method,s.predicted,s.confidence,s.runner,s.second_score,
+    qa4.route(m.method,i.cue,s.predicted,s.confidence,0) AS op,
+    CASE WHEN m.method='cue' OR (m.method='hybrid' AND i.cue IS NOT NULL) THEN 1.0 ELSE s.confidence END AS gate
+ FROM inputs i JOIN scores s USING(id)
+ CROSS JOIN LATERAL (SELECT s.arch AS method UNION ALL SELECT 'cue' WHERE s.arch='pos' UNION ALL SELECT 'hybrid' WHERE s.arch='pos') m;
+-- Deduplicate candidate plans. No gold answers or gold filters enter prediction.
+CREATE TEMP TABLE plans AS SELECT DISTINCT x,op FROM guesses WHERE x IS NOT NULL AND op IS NOT NULL;
+CREATE TEMP TABLE executions AS SELECT p.*,r.* FROM plans p CROSS JOIN LATERAL qa4.execute_plan(p.op,p.x) r;
+CREATE TEMP TABLE actual AS
+ SELECT g.*,e.stmt,e.ans FROM guesses g LEFT JOIN executions e USING(x,op)
+ UNION ALL
+ SELECT i.*,'legacy',NULL,NULL,NULL,NULL,NULL,1.0,l.stmt,l.ans
+ FROM inputs i LEFT JOIN LATERAL qa4.legacy(i.question) l ON true;
+CREATE TEMP TABLE scored AS
+ SELECT a.*,g.split,g.target,g.slots,g.expected,g.target<>'reject' AS supported,
+   (g.target<>'reject' AND coalesce(a.ans=g.expected,false)) AS hit
+ FROM actual a JOIN gold g USING(id);
+-- Select thresholds only on dev. Ties: fewer wrong answers, then smaller threshold.
+CREATE TEMP TABLE grid AS
+ WITH t AS (
+ SELECT method,j/20.0 AS tau,
+ count(*) FILTER(WHERE yes AND NOT hit) AS wrong,
+ count(*) FILTER(WHERE NOT yes AND supported) AS miss,
+ count(*) FILTER(WHERE yes AND hit) AS ok,
+ count(*) FILTER(WHERE yes) AS replied, count(*) AS n
+ FROM scored CROSS JOIN generate_series(0,20) j
+ CROSS JOIN LATERAL (SELECT stmt IS NOT NULL AND gate>=j/20.0 AS yes) u
+ WHERE split='dev' GROUP BY method,j)
+ SELECT t.*,cost,wrong+cost*miss AS loss FROM t CROSS JOIN (VALUES(0.10),(0.25),(0.50),(1.00)) c(cost);
+CREATE TEMP TABLE choices AS
+ WITH tuned AS (
+ SELECT DISTINCT ON (method,cost) * FROM grid ORDER BY method,cost,loss,wrong,tau
+ ), ranked AS (
+ SELECT *,row_number() OVER (PARTITION BY cost ORDER BY loss,wrong,
+   array_position(ARRAY['cue','mean','set','pos','hybrid'],method) NULLS LAST,method) AS ord
+ FROM tuned WHERE method IN ('cue','mean','set','pos','hybrid'))
+ SELECT t.*,coalesce(r.ord=1,false) AS winner FROM tuned t LEFT JOIN ranked r USING(method,cost);
+CREATE TEMP TABLE policies AS SELECT method,tau,winner FROM choices WHERE cost=0.25;
+CREATE TEMP TABLE results AS
+ SELECT s.*,v.mode,v.tau,b.yes AS accepted,
+ b.yes AND hit AS ok,b.yes AND NOT hit AS wrong,NOT b.yes AND supported AS miss,
+ (b.yes AND hit) OR (NOT b.yes AND NOT supported) AS correct,
+ b.yes AND supported AND op=target AND x=slots AS structure
+ FROM scored s JOIN policies p USING(method)
+ CROSS JOIN LATERAL (VALUES ('raw',0::numeric),('tuned',p.tau)) v(mode,tau)
+ CROSS JOIN LATERAL (SELECT stmt IS NOT NULL AND gate>=v.tau AS yes) b;
+CREATE TEMP TABLE metrics AS SELECT split,method,mode,round(tau,2) tau,count(*) n,
+ count(*) FILTER(WHERE supported) AS available,
+ count(*) FILTER(WHERE accepted) AS replied, count(*) FILTER(WHERE ok) AS ok,
+ count(*) FILTER(WHERE wrong) AS wrong, count(*) FILTER(WHERE miss) AS miss,
+ count(*) FILTER(WHERE accepted AND NOT supported) AS false_accept,
+ count(*) FILTER(WHERE correct) AS correct,
+ count(*) FILTER(WHERE supported AND predicted=target AND method NOT IN ('cue','legacy','hybrid')) AS model_intent,
+ count(*) FILTER(WHERE structure) AS exact_plan,
+ count(*) FILTER(WHERE wrong)+0.25*count(*) FILTER(WHERE miss) AS loss
+ FROM results GROUP BY split,method,mode,tau;
+CREATE TEMP VIEW report_rows AS
+ SELECT id,split,question,method,mode,round(tau,2) tau,target,slots,
+ CASE WHEN method<>'legacy' THEN x END AS parsed,cue,
+ CASE WHEN method NOT IN ('legacy','cue') THEN predicted END AS model,
+ CASE WHEN method NOT IN ('legacy','cue') THEN confidence END AS probability,
+ CASE WHEN method NOT IN ('legacy','cue') THEN runner END AS alt,
+ CASE WHEN method NOT IN ('legacy','cue') THEN second_score END AS alt_p,
+ op AS before_threshold,accepted,correct,ok,wrong,miss,structure,
+ CASE WHEN accepted THEN stmt END AS sql,
+ CASE WHEN accepted THEN jsonb_array_length(ans) END AS nrows,
+ CASE WHEN accepted THEN ans->0 END AS first_row,
+ CASE WHEN accepted THEN md5(ans::text) END AS digest
+ FROM results;
+\if :{?qwen_experiment}
+\echo 'The Qwen extension exports separately from qwen.psql.'
+\else
+\copy (SELECT * FROM grid ORDER BY cost,method,tau) TO 'out/qa4-grid.csv' CSV HEADER
+\copy (SELECT * FROM choices ORDER BY cost,method) TO 'out/qa4-choices.csv' CSV HEADER
+\copy (SELECT * FROM policies ORDER BY method) TO 'out/qa4-policy.csv' CSV HEADER
+\copy (SELECT * FROM metrics ORDER BY split,mode,method) TO 'out/qa4-metrics.csv' CSV HEADER
+\copy (SELECT * FROM report_rows WHERE method IN ('legacy','cue','hybrid','pos','mean','set') ORDER BY id,mode,method) TO 'out/qa4-results.csv' CSV HEADER
+\copy (SELECT id,question,method,correct,CASE WHEN accepted THEN ans END AS answer FROM results JOIN policies USING(method) WHERE mode='tuned' AND winner ORDER BY id) TO 'out/qa4-answers.csv' CSV HEADER
+CREATE TEMP VIEW actors AS
+ SELECT a.pid,p.display_name,d.mid,d.title,d.yr,pa.pid IS NOT NULL AS prior,
+ EXISTS (SELECT FROM p2.credit t JOIN qa4.people b USING(pid)
+         WHERE t.mid=c.mid AND t.role='D' AND b.name='冯小刚') AS together
+ FROM qa4.people a JOIN p2.person p USING(pid) JOIN p2.credit c USING(pid)
+ JOIN p2.display d USING(mid) LEFT JOIN p2.person_alias pa USING(pid,name)
+ WHERE a.name='葛优' AND c.role='A';
+\copy (SELECT * FROM actors ORDER BY yr,mid) TO 'out/qa4-actors.csv' CSV HEADER
+\copy (SELECT qid,answer FROM lab.answers ORDER BY qid) TO 'out/qa4-original.csv' CSV HEADER
+SELECT method,round(tau,2) tau,wrong,miss,ok,loss,winner FROM choices WHERE cost=0.25 AND method IN ('legacy','cue','hybrid','pos','mean','set') ORDER BY loss;
+SELECT method,mode,tau,replied,ok,wrong,miss,false_accept,correct,model_intent,exact_plan,loss FROM metrics WHERE split='test' AND method IN ('legacy','cue','hybrid','pos','mean','set') ORDER BY mode,loss;
+\endif
+COMMIT;

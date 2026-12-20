@@ -1,0 +1,37 @@
+{
+  "windows": [
+    {
+      "start": 2003,
+      "users": 75,
+      "parameter_sets": 400,
+      "matched_slates": 30000,
+      "matched_positions": 300000,
+      "review_max_score_error": null
+    },
+    {
+      "start": 2007,
+      "users": 78,
+      "parameter_sets": 400,
+      "matched_slates": 31200,
+      "matched_positions": 312000,
+      "review_max_score_error": null
+    },
+    {
+      "start": 2011,
+      "users": 65,
+      "parameter_sets": 400,
+      "matched_slates": 26000,
+      "matched_positions": 260000,
+      "review_max_score_error": null
+    },
+    {
+      "start": 2015,
+      "users": 140,
+      "parameter_sets": 11,
+      "matched_slates": 1540,
+      "matched_positions": 15400,
+      "review_max_score_error": 4.718447854656915e-16
+    }
+  ],
+  "matched_positions": 887400
+}

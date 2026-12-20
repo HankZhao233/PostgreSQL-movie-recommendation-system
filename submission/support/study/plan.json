@@ -1,0 +1,72 @@
+{
+  "goals": "Maximize macro mean of per-window mean user NDCG@10. Break exact ties by fewer known low ratings, then lexicographic parameter order.",
+  "validation_starts": [
+    2003,
+    2007,
+    2011
+  ],
+  "review_start": 2015,
+  "window": 4,
+  "alpha": [
+    0,
+    1,
+    2,
+    5,
+    10,
+    20,
+    50,
+    100
+  ],
+  "L": [
+    0,
+    0.125,
+    0.25,
+    0.5,
+    0.75,
+    1,
+    1.5,
+    2
+  ],
+  "b": [
+    0,
+    1,
+    2,
+    5,
+    10,
+    20,
+    50
+  ],
+  "beta": [
+    0,
+    1,
+    2,
+    4,
+    8,
+    12,
+    16,
+    24,
+    32,
+    64
+  ],
+  "gamma": [
+    0,
+    0.25,
+    0.5,
+    0.75,
+    1
+  ],
+  "baseline_cf": [
+    10,
+    0.5,
+    5
+  ],
+  "baseline_plot": [
+    12,
+    0.5
+  ],
+  "ranking": "Round to nine decimals, then likes DESC and mid ASC. Exclude viewed films first. Zero norm gives zero; m=0 gives zero penalty. Count L=0 once per alpha.",
+  "review": "Only frozen winners, baselines and one-factor controls. The 2015 window was studied in earlier work. Future ratings enter only after ranking.",
+  "adoption": "Use optimizer as the new default only if 95% paired user bootstrap lower bound versus legacy exceeds zero and known low-rating count does not increase in its task. Otherwise keep both for comparison, legacy by default.",
+  "bootstrap_seed": 20261215,
+  "resamples": 5000
+}

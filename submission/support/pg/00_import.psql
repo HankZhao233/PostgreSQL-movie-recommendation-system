@@ -1,0 +1,88 @@
+\set ON_ERROR_STOP on
+\echo '1/3   FilmDB and MovieLens'
+BEGIN;
+\ir ../sql/schema.sql
+CREATE SCHEMA lab;
+\copy st_films FROM 'data/films.csv' CSV
+\copy st_sources FROM 'data/sources.csv' CSV
+\copy st_aliases FROM 'data/aliases.csv' CSV
+\copy st_countries FROM 'data/countries.csv' CSV
+\copy st_genres FROM 'data/genres.csv' CSV
+\copy st_people FROM 'data/people.csv' CSV
+\copy st_credits FROM 'data/credits.csv' CSV
+\copy st_plots FROM 'data/plots.csv' CSV
+\getenv a4 FILM_A4
+\getenv root FILM_ROOT
+\cd :a4
+\copy st_vectors FROM 'movie_vectors_mpnet768.csv' CSV HEADER
+\cd :root
+\copy st_vectors FROM 'data/vectors_new.csv' CSV
+CREATE TABLE lab.ml_movies(lid int PRIMARY KEY,title text,genres text);
+CREATE TABLE lab.ml_links(lid int PRIMARY KEY,imdb text,tmdb int);
+CREATE TABLE lab.ml_ratings(uid int,lid int,stars real,ts bigint,PRIMARY KEY(uid,lid));
+\copy lab.ml_movies FROM 'out/private-postgres/ml-latest-small/movies.csv' CSV HEADER
+\copy lab.ml_links FROM 'out/private-postgres/ml-latest-small/links.csv' CSV HEADER
+\copy lab.ml_ratings FROM 'out/private-postgres/ml-latest-small/ratings.csv' CSV HEADER
+-- 以 MovieLens 原始编号和唯一 TMDB 编号重新关联。评测年份取两种来源中较晚的一年。
+CREATE TABLE lab.mapping AS
+WITH linked AS (
+  SELECT lid,tmdb,count(*) OVER(PARTITION BY tmdb) AS copies
+  FROM lab.ml_links WHERE tmdb IS NOT NULL
+), titles AS (
+  SELECT lid,substring(rtrim(title) FROM '\(([0-9]{4})\)$')::int AS yr FROM lab.ml_movies
+)
+SELECT f.mid,l.lid,l.tmdb,greatest(f.yr,t.yr) AS yr
+FROM linked l JOIN titles t USING(lid)
+JOIN st_sources s ON s.src='tmdb' AND s.external_id=l.tmdb::text
+JOIN st_films f ON f.mid=s.mid
+WHERE copies=1 AND abs(f.yr-t.yr)<=1
+  AND EXISTS (SELECT FROM st_sources o WHERE o.mid=f.mid AND o.src='filmdb');
+ALTER TABLE lab.mapping ADD PRIMARY KEY(mid), ADD UNIQUE(lid), ADD UNIQUE(tmdb);
+CREATE TABLE lab.events AS
+SELECT r.uid,m.mid,r.stars,r.ts,extract(year FROM to_timestamp(r.ts) AT TIME ZONE 'UTC')::int AS rating_year
+FROM lab.ml_ratings r JOIN lab.mapping m USING(lid);
+ALTER TABLE lab.events ADD PRIMARY KEY(uid,mid);
+CREATE INDEX ON lab.events(mid,ts);
+-- 输入 ratings.csv 仅用于检查，符号直接由原始评分计算。
+INSERT INTO st_ratings
+SELECT uid,mid,CASE WHEN stars>=4 THEN 1 WHEN stars<=2 THEN -1 ELSE 0 END FROM lab.events;
+CREATE TEMP TABLE expected_sign (LIKE feedback);
+\copy expected_sign FROM 'data/ratings.csv' CSV
+DO $$
+BEGIN
+ IF EXISTS (SELECT FROM lab.mapping m FULL JOIN
+       (SELECT mid,external_id::int AS lid FROM st_sources WHERE src='movielens') src
+       USING(mid,lid) WHERE m.mid IS NULL OR src.mid IS NULL)
+    OR EXISTS (SELECT FROM st_ratings a FULL JOIN expected_sign b USING(uid,mid,sign)
+               WHERE a.uid IS NULL OR b.uid IS NULL)
+ THEN RAISE EXCEPTION 'MovieLens key or feedback mismatch'; END IF;
+END $$;
+
+\echo '2/3   Baseline and repeated import'
+INSERT INTO film SELECT f.* FROM st_films f JOIN st_sources s USING(mid) WHERE s.src='filmdb';
+INSERT INTO origin SELECT * FROM st_sources WHERE src='filmdb';
+CREATE VIEW lab.current_counts AS
+SELECT (SELECT count(*) FROM film) AS films,(SELECT count(*) FROM origin) AS sources,
+       (SELECT count(*) FROM classified) AS genres,(SELECT count(*) FROM credit) AS credits,
+       (SELECT count(*) FROM plot) AS plots,(SELECT count(*) FROM embedding) AS vectors,
+       (SELECT count(*) FROM feedback) AS ratings,(SELECT count(*) FROM viewer) AS viewers;
+CREATE TABLE lab.import_history AS SELECT 0 AS pass,* FROM lab.current_counts;
+\ir ../sql/import.sql
+INSERT INTO lab.import_history SELECT 1,* FROM lab.current_counts;
+\ir ../sql/import.sql
+INSERT INTO lab.import_history SELECT 2,* FROM lab.current_counts;
+DO $$
+BEGIN
+ IF EXISTS (SELECT * FROM lab.current_counts EXCEPT
+     SELECT films,sources,genres,credits,plots,vectors,ratings,viewers FROM lab.import_history WHERE pass=1)
+ THEN RAISE EXCEPTION 'Repeated import changed counts'; END IF;
+END $$;
+\ir ../sql/methods.sql
+ALTER DATABASE postgres SET search_path = lab,p2,public;
+ALTER DATABASE postgres SET timezone = 'UTC';
+ALTER DATABASE postgres SET jit=off;
+\echo '3/3   Audit'
+TABLE lab.import_history;
+SELECT count(*) AS mapped_movies,(SELECT count(*) FROM lab.events) AS matched_ratings FROM lab.mapping;
+ANALYZE;
+COMMIT;

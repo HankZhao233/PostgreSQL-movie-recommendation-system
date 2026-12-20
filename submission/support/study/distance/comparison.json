@@ -1,0 +1,177 @@
+{
+  "n": 96,
+  "movies": 333,
+  "n_validation": 165,
+  "max_reconstructed_score_gap": 2.5201561915100257e-07,
+  "validation_slates": 16995,
+  "review_slates": 672,
+  "methods": {
+    "CC": {
+      "params": [
+        "CC",
+        12,
+        0.5
+      ],
+      "validation": 0.053071130422450104,
+      "ndcg": 0.1114874553062859,
+      "hits": 36,
+      "low": 8,
+      "recall": 0.13215453357916593,
+      "coverage": 183
+    },
+    "QQ": {
+      "params": [
+        "QQ",
+        12,
+        0.5
+      ],
+      "validation": 0.053071130422450104,
+      "ndcg": 0.1114874553062859,
+      "hits": 36,
+      "low": 8,
+      "recall": 0.13215453357916593,
+      "coverage": 183
+    },
+    "EC": {
+      "params": [
+        "EC",
+        12,
+        0.5
+      ],
+      "validation": 0.05093158911115483,
+      "ndcg": 0.10729704001179745,
+      "hits": 34,
+      "low": 8,
+      "recall": 0.12724381929345166,
+      "coverage": 177
+    },
+    "CE": {
+      "params": [
+        "CE",
+        12,
+        0.5
+      ],
+      "validation": 0.05445458634233927,
+      "ndcg": 0.11026986338649043,
+      "hits": 36,
+      "low": 8,
+      "recall": 0.13215453357916593,
+      "coverage": 177
+    },
+    "EE": {
+      "params": [
+        "EE",
+        12,
+        0.5
+      ],
+      "validation": 0.0529283511916796,
+      "ndcg": 0.10853994742925821,
+      "hits": 35,
+      "low": 8,
+      "recall": 0.13071604151567387,
+      "coverage": 172
+    },
+    "best_CC": {
+      "params": [
+        "CC",
+        32,
+        0.5
+      ],
+      "validation": 0.05995506438782953,
+      "ndcg": 0.10461609833156471,
+      "hits": 33,
+      "low": 8,
+      "recall": 0.13568172534165182,
+      "coverage": 187
+    },
+    "best_EE": {
+      "params": [
+        "EE",
+        32,
+        0.5
+      ],
+      "validation": 0.05896178672594504,
+      "ndcg": 0.10770030990447493,
+      "hits": 35,
+      "low": 8,
+      "recall": 0.1387585530278545,
+      "coverage": 185
+    }
+  },
+  "paired": {
+    "QQ-CC": {
+      "delta": 0.0,
+      "ci": [
+        0.0,
+        0.0
+      ],
+      "wins": 0,
+      "ties": 96,
+      "losses": 0,
+      "changed_first": 0,
+      "changed_order": 0,
+      "changed_set": 0,
+      "mean_common": 10.0
+    },
+    "EE-CC": {
+      "delta": -0.0029475078770276834,
+      "ci": [
+        -0.006702405634338574,
+        -0.0001005931390037354
+      ],
+      "wins": 7,
+      "ties": 79,
+      "losses": 10,
+      "changed_first": 10,
+      "changed_order": 91,
+      "changed_set": 47,
+      "mean_common": 9.4375
+    },
+    "EC-CC": {
+      "delta": -0.00419041529448845,
+      "ci": [
+        -0.009058111866585627,
+        -0.0002783257552786488
+      ],
+      "wins": 7,
+      "ties": 80,
+      "losses": 9,
+      "changed_first": 11,
+      "changed_order": 87,
+      "changed_set": 36,
+      "mean_common": 9.614583333333334
+    },
+    "CE-CC": {
+      "delta": -0.0012175919197954567,
+      "ci": [
+        -0.004068850332892841,
+        0.0004312628117900037
+      ],
+      "wins": 3,
+      "ties": 88,
+      "losses": 5,
+      "changed_first": 4,
+      "changed_order": 79,
+      "changed_set": 27,
+      "mean_common": 9.677083333333334
+    },
+    "best_EE-best_CC": {
+      "delta": 0.0030842115729102283,
+      "ci": [
+        -0.0021796588912657163,
+        0.008307586109553587
+      ],
+      "wins": 8,
+      "ties": 83,
+      "losses": 5,
+      "changed_first": 2,
+      "changed_order": 71,
+      "changed_set": 38,
+      "mean_common": 9.572916666666666
+    }
+  },
+  "hashes": {
+    "locked.json": "8dda10c4f3facd5c93a004c273f558689d418198104ee44363966cdf079e3dd8",
+    "slates-2015.json.gz": "bac045c970d383dceaeefb2e1db9c8bcf662d0db78ee86671c9ac404599b72f6"
+  }
+}

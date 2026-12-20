@@ -1,0 +1,15 @@
+-- Run from the root of a newly created FilmDB-Lab experiment in psql.
+-- The schema p2 must be loaded. This file also runs the optional language tests.
+\set ON_ERROR_STOP on
+\i pg/10_qa.sql
+\copy (SELECT qid,question,query_text,answer FROM lab.answers ORDER BY qid) TO 'out/questions.csv' CSV HEADER
+\copy (SELECT * FROM p2.similar(6208)) TO 'out/similar.csv' CSV HEADER
+\copy (SELECT u.uid,r.* FROM generate_series(-5,-1) AS u(uid) CROSS JOIN LATERAL p2.recommend(u.uid) r ORDER BY u.uid,r.pos) TO 'out/recommendations.csv' CSV HEADER
+\copy (SELECT * FROM lab.import_history ORDER BY pass) TO 'out/imports.csv' CSV HEADER
+\copy (SELECT * FROM p2.added a JOIN p2.origin o USING(mid) WHERE o.src='enwiki' AND a.yr>=2024 AND EXISTS(SELECT 1 FROM p2.produced p WHERE p.mid=a.mid AND p.country='China') ORDER BY a.yr,a.mid) TO 'out/recent.csv' CSV HEADER
+SELECT to_regclass('lab.cohort') IS NULL AS need_split \gset
+\if :need_split
+  \i pg/05_split.sql
+\endif
+\copy (SELECT * FROM lab.sizes ORDER BY task,win) TO 'out/cohorts.csv' CSV HEADER
+\copy (SELECT task,count(*) AS users,count(*) FILTER(WHERE n_neg BETWEEN 1 AND 24) AS m_1_to_24,count(*) FILTER(WHERE n_neg>0) AS any_neg,count(*) FILTER(WHERE same_day) AS same_day,max(n_pos) FILTER(WHERE uid=491) AS likes_491 FROM lab.cohort WHERE win=2015 GROUP BY task ORDER BY task) TO 'out/subgroups.csv' CSV HEADER

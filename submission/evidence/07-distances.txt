@@ -1,0 +1,840 @@
+/******** QUERY *********/
+BEGIN;
+/************************/
+
+BEGIN
+/******** QUERY *********/
+CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
+/************************/
+
+CREATE EXTENSION
+/******** QUERY *********/
+CREATE SCHEMA p2;
+/************************/
+
+CREATE SCHEMA
+/******** QUERY *********/
+SET search_path=p2,public;
+/************************/
+
+SET
+/******** QUERY *********/
+SET jit=off;
+/************************/
+
+SET
+/******** QUERY *********/
+CREATE TABLE film (
+    mid int PRIMARY KEY, title text NOT NULL CHECK (btrim(title)<>''), yr int NOT NULL CHECK(yr BETWEEN 1800 AND 2200)
+);
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TABLE origin (
+    mid int NOT NULL REFERENCES film, src text NOT NULL, external_id text NOT NULL CHECK(external_id<>''),
+    PRIMARY KEY (src,external_id), UNIQUE(mid,src)
+);
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TABLE alias (mid int REFERENCES film, name text CHECK(btrim(name)<>''), PRIMARY KEY(mid,name));
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TABLE country (name text PRIMARY KEY CHECK(btrim(name)<>''));
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TABLE produced (mid int REFERENCES film, country text REFERENCES country, PRIMARY KEY(mid,country));
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TABLE genre (label text PRIMARY KEY CHECK(btrim(label)<>''));
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TABLE classified (mid int REFERENCES film, label text REFERENCES genre, PRIMARY KEY(mid,label));
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TABLE person (pid text PRIMARY KEY, display_name text);
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TABLE person_alias (pid text REFERENCES person, name text, PRIMARY KEY(pid,name));
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TABLE credit (mid int REFERENCES film, pid text REFERENCES person, role char(1) CHECK(role IN ('D','A')), PRIMARY KEY(mid,pid,role));
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TABLE plot (mid int PRIMARY KEY REFERENCES film, body text NOT NULL CHECK (btrim(body)<>''));
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TABLE embedding (mid int PRIMARY KEY REFERENCES plot, vec vector(768) NOT NULL CHECK (abs(vector_norm(vec)-1)<0.0001));
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+ALTER TABLE embedding ALTER COLUMN vec SET STORAGE PLAIN;
+/************************/
+
+ALTER TABLE
+/******** QUERY *********/
+CREATE TABLE viewer (uid int PRIMARY KEY, src text NOT NULL, ext text NOT NULL, UNIQUE(src,ext));
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TABLE feedback (uid int REFERENCES viewer, mid int REFERENCES film, sign smallint NOT NULL CHECK (sign IN (-1,0,1)), PRIMARY KEY(uid,mid));
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE INDEX ON credit(pid,role,mid);
+/************************/
+
+CREATE INDEX
+/******** QUERY *********/
+CREATE INDEX ON produced(country,mid);
+/************************/
+
+CREATE INDEX
+/******** QUERY *********/
+CREATE INDEX ON classified(label,mid);
+/************************/
+
+CREATE INDEX
+/******** QUERY *********/
+CREATE INDEX ON feedback(mid,sign,uid);
+/************************/
+
+CREATE INDEX
+/******** QUERY *********/
+CREATE INDEX ON film(yr,mid);
+/************************/
+
+CREATE INDEX
+/******** QUERY *********/
+CREATE VIEW display AS
+    SELECT f.mid,f.yr,coalesce((SELECT min(a.name) FROM alias a WHERE a.mid=f.mid AND a.name ~ '[一-鿿]'),f.title) AS title
+    FROM film f;
+/************************/
+
+CREATE VIEW
+/******** QUERY *********/
+CREATE VIEW added AS SELECT f.* FROM film f WHERE NOT EXISTS (SELECT 1 FROM origin o WHERE o.mid=f.mid AND o.src='filmdb');
+/************************/
+
+CREATE VIEW
+/******** QUERY *********/
+CREATE TEMP TABLE st_films (LIKE film INCLUDING CONSTRAINTS);
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TEMP TABLE st_sources (LIKE origin);
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TEMP TABLE st_aliases (LIKE alias);
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TEMP TABLE st_countries (LIKE produced);
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TEMP TABLE st_genres (LIKE classified);
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TEMP TABLE st_people (LIKE person);
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TEMP TABLE st_credits (LIKE credit);
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TEMP TABLE st_plots (LIKE plot);
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TEMP TABLE st_vectors (mid int PRIMARY KEY, digest text NOT NULL, vec vector(768) NOT NULL);
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TEMP TABLE st_ratings (LIKE feedback);
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE SCHEMA lab;
+/************************/
+
+CREATE SCHEMA
+/******** QUERY *********/
+COPY  st_films FROM STDIN CSV
+/************************/
+
+COPY 10310
+/******** QUERY *********/
+COPY  st_sources FROM STDIN CSV
+/************************/
+
+COPY 24337
+/******** QUERY *********/
+COPY  st_aliases FROM STDIN CSV
+/************************/
+
+COPY 3847
+/******** QUERY *********/
+COPY  st_countries FROM STDIN CSV
+/************************/
+
+COPY 10538
+/******** QUERY *********/
+COPY  st_genres FROM STDIN CSV
+/************************/
+
+COPY 21390
+/******** QUERY *********/
+COPY  st_people FROM STDIN CSV
+/************************/
+
+COPY 21792
+/******** QUERY *********/
+COPY  st_credits FROM STDIN CSV
+/************************/
+
+COPY 52196
+/******** QUERY *********/
+COPY  st_plots FROM STDIN CSV
+/************************/
+
+COPY 9406
+/******** QUERY *********/
+COPY  st_vectors FROM STDIN CSV HEADER
+/************************/
+
+COPY 8300
+/******** QUERY *********/
+COPY  st_vectors FROM STDIN CSV
+/************************/
+
+COPY 1106
+/******** QUERY *********/
+CREATE TABLE lab.ml_movies(lid int PRIMARY KEY,title text,genres text);
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TABLE lab.ml_links(lid int PRIMARY KEY,imdb text,tmdb int);
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE TABLE lab.ml_ratings(uid int,lid int,stars real,ts bigint,PRIMARY KEY(uid,lid));
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+COPY  lab.ml_movies FROM STDIN CSV HEADER
+/************************/
+
+COPY 9742
+/******** QUERY *********/
+COPY  lab.ml_links FROM STDIN CSV HEADER
+/************************/
+
+COPY 9742
+/******** QUERY *********/
+COPY  lab.ml_ratings FROM STDIN CSV HEADER
+/************************/
+
+COPY 100836
+/******** QUERY *********/
+CREATE TABLE lab.mapping AS
+WITH linked AS (
+  SELECT lid,tmdb,count(*) OVER(PARTITION BY tmdb) AS copies
+  FROM lab.ml_links WHERE tmdb IS NOT NULL
+), titles AS (
+  SELECT lid,substring(rtrim(title) FROM '\(([0-9]{4})\)$')::int AS yr FROM lab.ml_movies
+)
+SELECT f.mid,l.lid,l.tmdb,greatest(f.yr,t.yr) AS yr
+FROM linked l JOIN titles t USING(lid)
+JOIN st_sources s ON s.src='tmdb' AND s.external_id=l.tmdb::text
+JOIN st_films f ON f.mid=s.mid
+WHERE copies=1 AND abs(f.yr-t.yr)<=1
+  AND EXISTS (SELECT FROM st_sources o WHERE o.mid=f.mid AND o.src='filmdb');
+/************************/
+
+SELECT 3708
+/******** QUERY *********/
+ALTER TABLE lab.mapping ADD PRIMARY KEY(mid), ADD UNIQUE(lid), ADD UNIQUE(tmdb);
+/************************/
+
+ALTER TABLE
+/******** QUERY *********/
+CREATE TABLE lab.events AS
+SELECT r.uid,m.mid,r.stars,r.ts,extract(year FROM to_timestamp(r.ts) AT TIME ZONE 'UTC')::int AS rating_year
+FROM lab.ml_ratings r JOIN lab.mapping m USING(lid);
+/************************/
+
+SELECT 69445
+/******** QUERY *********/
+ALTER TABLE lab.events ADD PRIMARY KEY(uid,mid);
+/************************/
+
+ALTER TABLE
+/******** QUERY *********/
+CREATE INDEX ON lab.events(mid,ts);
+/************************/
+
+CREATE INDEX
+/******** QUERY *********/
+INSERT INTO st_ratings
+SELECT uid,mid,CASE WHEN stars>=4 THEN 1 WHEN stars<=2 THEN -1 ELSE 0 END FROM lab.events;
+/************************/
+
+INSERT 0 69445
+/******** QUERY *********/
+CREATE TEMP TABLE expected_sign (LIKE feedback);
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+COPY  expected_sign FROM STDIN CSV
+/************************/
+
+COPY 69445
+/******** QUERY *********/
+DO $$
+BEGIN
+ IF EXISTS (SELECT FROM lab.mapping m FULL JOIN
+       (SELECT mid,external_id::int AS lid FROM st_sources WHERE src='movielens') src
+       USING(mid,lid) WHERE m.mid IS NULL OR src.mid IS NULL)
+    OR EXISTS (SELECT FROM st_ratings a FULL JOIN expected_sign b USING(uid,mid,sign)
+               WHERE a.uid IS NULL OR b.uid IS NULL)
+ THEN RAISE EXCEPTION 'MovieLens key or feedback mismatch'; END IF;
+END $$;
+/************************/
+
+DO
+/******** QUERY *********/
+INSERT INTO film SELECT f.* FROM st_films f JOIN st_sources s USING(mid) WHERE s.src='filmdb';
+/************************/
+
+INSERT 0 9204
+/******** QUERY *********/
+INSERT INTO origin SELECT * FROM st_sources WHERE src='filmdb';
+/************************/
+
+INSERT 0 9204
+/******** QUERY *********/
+CREATE VIEW lab.current_counts AS
+SELECT (SELECT count(*) FROM film) AS films,(SELECT count(*) FROM origin) AS sources,
+       (SELECT count(*) FROM classified) AS genres,(SELECT count(*) FROM credit) AS credits,
+       (SELECT count(*) FROM plot) AS plots,(SELECT count(*) FROM embedding) AS vectors,
+       (SELECT count(*) FROM feedback) AS ratings,(SELECT count(*) FROM viewer) AS viewers;
+/************************/
+
+CREATE VIEW
+/******** QUERY *********/
+CREATE TABLE lab.import_history AS SELECT 0 AS pass,* FROM lab.current_counts;
+/************************/
+
+SELECT 1
+/******** QUERY *********/
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM st_sources s JOIN origin o USING(src,external_id) WHERE o.mid<>s.mid)
+     OR EXISTS (SELECT 1 FROM st_sources s JOIN origin o USING(mid,src) WHERE o.external_id<>s.external_id)
+     OR EXISTS (SELECT 1 FROM st_films s JOIN film f USING(mid) WHERE (s.title,s.yr) IS DISTINCT FROM (f.title,f.yr))
+  THEN RAISE EXCEPTION 'identity mismatch';
+  END IF;
+  IF EXISTS (SELECT 1 FROM st_vectors v FULL JOIN st_plots p USING(mid)
+             WHERE v.mid IS NULL OR p.mid IS NULL OR md5(p.body)<>v.digest)
+     OR EXISTS (SELECT 1 FROM st_plots s JOIN plot p USING(mid) WHERE p.body IS DISTINCT FROM s.body)
+  THEN RAISE EXCEPTION 'plot mismatch';
+  END IF;
+END $$;
+/************************/
+
+DO
+/******** QUERY *********/
+INSERT INTO film SELECT * FROM st_films ON CONFLICT(mid) DO NOTHING;
+/************************/
+
+INSERT 0 1106
+/******** QUERY *********/
+INSERT INTO origin SELECT * FROM st_sources ON CONFLICT(src,external_id) DO NOTHING;
+/************************/
+
+INSERT 0 15133
+/******** QUERY *********/
+INSERT INTO alias SELECT * FROM st_aliases ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 3847
+/******** QUERY *********/
+INSERT INTO country SELECT DISTINCT country FROM st_countries ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 91
+/******** QUERY *********/
+INSERT INTO produced SELECT * FROM st_countries ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 10538
+/******** QUERY *********/
+INSERT INTO genre SELECT DISTINCT label FROM st_genres ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 19
+/******** QUERY *********/
+INSERT INTO classified SELECT * FROM st_genres ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 21390
+/******** QUERY *********/
+INSERT INTO person SELECT * FROM st_people ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 21792
+/******** QUERY *********/
+INSERT INTO credit SELECT * FROM st_credits ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 52196
+/******** QUERY *********/
+INSERT INTO person_alias VALUES ('f5037','葛优'),('f16133','葛优'),('f4437','冯小刚') ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 3
+/******** QUERY *********/
+INSERT INTO plot SELECT * FROM st_plots ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 9406
+/******** QUERY *********/
+INSERT INTO embedding SELECT mid,vec FROM st_vectors ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 9406
+/******** QUERY *********/
+INSERT INTO viewer SELECT DISTINCT uid,'movielens',uid::text FROM st_ratings ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 610
+/******** QUERY *********/
+INSERT INTO feedback SELECT * FROM st_ratings ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 69445
+/******** QUERY *********/
+INSERT INTO viewer VALUES (-1,'demo','mixed'),(-2,'demo','cold'),(-3,'demo','negative'),
+                          (-4,'demo','positive'),(-5,'demo','myth') ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 5
+/******** QUERY *********/
+INSERT INTO feedback VALUES (-1,97,1),(-1,1037,1),(-1,1026,-1),(-1,100,0),
+                            (-3,1026,-1),(-4,97,1),(-4,1037,1),(-4,100,0),(-4,1026,0),(-5,7168,1) ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 10
+/******** QUERY *********/
+INSERT INTO lab.import_history SELECT 1,* FROM lab.current_counts;
+/************************/
+
+INSERT 0 1
+/******** QUERY *********/
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM st_sources s JOIN origin o USING(src,external_id) WHERE o.mid<>s.mid)
+     OR EXISTS (SELECT 1 FROM st_sources s JOIN origin o USING(mid,src) WHERE o.external_id<>s.external_id)
+     OR EXISTS (SELECT 1 FROM st_films s JOIN film f USING(mid) WHERE (s.title,s.yr) IS DISTINCT FROM (f.title,f.yr))
+  THEN RAISE EXCEPTION 'identity mismatch';
+  END IF;
+  IF EXISTS (SELECT 1 FROM st_vectors v FULL JOIN st_plots p USING(mid)
+             WHERE v.mid IS NULL OR p.mid IS NULL OR md5(p.body)<>v.digest)
+     OR EXISTS (SELECT 1 FROM st_plots s JOIN plot p USING(mid) WHERE p.body IS DISTINCT FROM s.body)
+  THEN RAISE EXCEPTION 'plot mismatch';
+  END IF;
+END $$;
+/************************/
+
+DO
+/******** QUERY *********/
+INSERT INTO film SELECT * FROM st_films ON CONFLICT(mid) DO NOTHING;
+/************************/
+
+INSERT 0 0
+/******** QUERY *********/
+INSERT INTO origin SELECT * FROM st_sources ON CONFLICT(src,external_id) DO NOTHING;
+/************************/
+
+INSERT 0 0
+/******** QUERY *********/
+INSERT INTO alias SELECT * FROM st_aliases ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 0
+/******** QUERY *********/
+INSERT INTO country SELECT DISTINCT country FROM st_countries ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 0
+/******** QUERY *********/
+INSERT INTO produced SELECT * FROM st_countries ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 0
+/******** QUERY *********/
+INSERT INTO genre SELECT DISTINCT label FROM st_genres ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 0
+/******** QUERY *********/
+INSERT INTO classified SELECT * FROM st_genres ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 0
+/******** QUERY *********/
+INSERT INTO person SELECT * FROM st_people ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 0
+/******** QUERY *********/
+INSERT INTO credit SELECT * FROM st_credits ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 0
+/******** QUERY *********/
+INSERT INTO person_alias VALUES ('f5037','葛优'),('f16133','葛优'),('f4437','冯小刚') ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 0
+/******** QUERY *********/
+INSERT INTO plot SELECT * FROM st_plots ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 0
+/******** QUERY *********/
+INSERT INTO embedding SELECT mid,vec FROM st_vectors ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 0
+/******** QUERY *********/
+INSERT INTO viewer SELECT DISTINCT uid,'movielens',uid::text FROM st_ratings ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 0
+/******** QUERY *********/
+INSERT INTO feedback SELECT * FROM st_ratings ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 0
+/******** QUERY *********/
+INSERT INTO viewer VALUES (-1,'demo','mixed'),(-2,'demo','cold'),(-3,'demo','negative'),
+                          (-4,'demo','positive'),(-5,'demo','myth') ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 0
+/******** QUERY *********/
+INSERT INTO feedback VALUES (-1,97,1),(-1,1037,1),(-1,1026,-1),(-1,100,0),
+                            (-3,1026,-1),(-4,97,1),(-4,1037,1),(-4,100,0),(-4,1026,0),(-5,7168,1) ON CONFLICT DO NOTHING;
+/************************/
+
+INSERT 0 0
+/******** QUERY *********/
+INSERT INTO lab.import_history SELECT 2,* FROM lab.current_counts;
+/************************/
+
+INSERT 0 1
+/******** QUERY *********/
+DO $$
+BEGIN
+ IF EXISTS (SELECT * FROM lab.current_counts EXCEPT
+     SELECT films,sources,genres,credits,plots,vectors,ratings,viewers FROM lab.import_history WHERE pass=1)
+ THEN RAISE EXCEPTION 'Repeated import changed counts'; END IF;
+END $$;
+/************************/
+
+DO
+/******** QUERY *********/
+CREATE FUNCTION similar(seed int, k int DEFAULT 10)
+RETURNS TABLE(mid int,title text,similarity double precision,method text)
+LANGUAGE sql STABLE SET search_path=p2,public AS $$
+WITH q AS (SELECT vec FROM embedding WHERE mid=seed),
+shared AS MATERIALIZED (
+    SELECT c.mid, sum(CASE c.role WHEN 'D' THEN 2.0 ELSE 1.0 END)::float8 AS s
+    FROM credit a JOIN credit c ON c.pid=a.pid AND c.role=a.role AND c.mid<>a.mid
+    WHERE a.mid=seed AND NOT EXISTS(SELECT 1 FROM q) GROUP BY c.mid
+),
+-- Only fill a short no-plot result. All metadata scores are below one credit.
+nearby AS (
+    SELECT b.mid, abs(b.yr-a.yr) AS gap, z.mid IS NOT NULL AS same_country
+    FROM film a JOIN film b ON b.mid<>a.mid
+    LEFT JOIN (SELECT DISTINCT p.mid FROM produced p JOIN produced ref USING(country)
+               WHERE ref.mid=seed) z ON z.mid=b.mid
+    WHERE a.mid=seed AND NOT EXISTS(SELECT FROM q)
+      AND (SELECT count(*) FROM shared)<greatest(0,k)
+      AND NOT EXISTS (SELECT FROM shared s WHERE s.mid=b.mid)
+),
+pool AS (
+    SELECT v.mid, 1-(v.vec <=> q.vec) AS s,'plot' AS why
+    FROM embedding v CROSS JOIN q WHERE v.mid<>seed
+    UNION ALL
+    SELECT mid,s,'shared credits' FROM shared
+    UNION ALL
+    SELECT mid,(CASE WHEN same_country THEN 0.5 ELSE 0 END)+0.4::float8/(1+gap),
+           CASE WHEN same_country THEN 'country + year' ELSE 'year only' END
+    FROM nearby
+),
+top_films AS (
+    SELECT * FROM pool ORDER BY s DESC,mid LIMIT greatest(0,k)
+)
+SELECT p.mid,d.title,p.s,p.why FROM top_films p JOIN display d USING(mid)
+ORDER BY p.s DESC,p.mid
+$$;
+/************************/
+
+CREATE FUNCTION
+/******** QUERY *********/
+CREATE FUNCTION recommend(who int, slots int DEFAULT 1,
+    cf_alpha float8 DEFAULT 10, cf_limit float8 DEFAULT 0.5, cf_half float8 DEFAULT 5,
+    plot_beta float8 DEFAULT 12, plot_cost float8 DEFAULT 0.5)
+RETURNS TABLE(pos int,mid int,title text,route text,score double precision,
+              support double precision,penalty double precision,likes int)
+LANGUAGE sql STABLE SET search_path=p2,public SET work_mem='64MB' AS $$
+WITH hist AS MATERIALIZED (
+    SELECT h.mid,h.sign FROM feedback h WHERE h.uid=who
+), anchors AS (
+    SELECT h.mid,h.sign,v.vec FROM hist h LEFT JOIN embedding v USING(mid) WHERE h.sign<>0
+), settings AS (
+    SELECT CASE WHEN EXISTS(SELECT FROM anchors WHERE sign=1 AND vec IS NOT NULL)
+                THEN greatest(0,least(slots,3)) ELSE 0 END AS quota,
+           (SELECT count(*) FROM anchors WHERE sign=1) AS p,
+           (SELECT count(*) FROM anchors WHERE sign=-1) AS n
+), events AS MATERIALIZED (
+    SELECT r.uid,r.mid,r.sign FROM feedback r JOIN viewer u USING(uid)
+    WHERE u.src='movielens' AND r.uid<>who
+), pop AS (
+    SELECT e.mid,count(*) FILTER(WHERE e.sign=1)::int AS likes FROM events e GROUP BY e.mid
+), co AS (
+    SELECT a.mid AS anchor,b.mid AS candidate,count(*)::float8 AS joint
+    FROM anchors a JOIN events e ON e.mid=a.mid AND e.sign=1
+    JOIN events b ON b.uid=e.uid AND b.sign=1 GROUP BY a.mid,b.mid
+), candidates AS (
+    SELECT f.mid,coalesce(p.likes,0) AS likes,(p.mid IS NULL) AS cold
+    FROM film f LEFT JOIN pop p USING(mid)
+    WHERE NOT EXISTS (SELECT FROM hist h WHERE h.mid=f.mid)
+      AND EXISTS (SELECT FROM viewer u WHERE u.uid=who)
+      AND greatest(cf_alpha,cf_limit,cf_half,plot_beta,plot_cost)<'Infinity'::float8
+      AND cf_alpha>=0 AND cf_limit>=0 AND cf_half>=0 AND plot_beta>=0 AND plot_cost>=0
+), raw_cf AS (
+    -- Use IDs only. Retain the zero-count pairs in each polarity's denominator.
+    SELECT b.mid,b.likes,a.sign,
+           coalesce(c.joint/nullif(sqrt((coalesce(x.likes,0)+cf_alpha)*(b.likes+cf_alpha)),0),0) AS s
+    FROM candidates b LEFT JOIN hist a ON a.sign<>0
+    LEFT JOIN pop x ON x.mid=a.mid LEFT JOIN co c ON c.anchor=a.mid AND c.candidate=b.mid
+    WHERE NOT b.cold
+), sides AS (
+    SELECT r.mid,false AS cold,r.likes,r.sign,avg(r.s) AS part
+    FROM raw_cf r GROUP BY r.mid,r.likes,r.sign
+    UNION ALL
+    -- Compute the two weighted averages per unscored item before joining the ranking.
+    SELECT b.mid,true,b.likes,g.sign,g.part
+    FROM candidates b LEFT JOIN embedding v ON v.mid=b.mid
+    LEFT JOIN LATERAL (
+        SELECT q.sign,sum(exp(plot_beta*(q.s-1))*q.s)/nullif(sum(exp(plot_beta*(q.s-1))),0) AS part
+        FROM (SELECT a.sign, 1-(a.vec <=> v.vec) AS s
+              FROM anchors a WHERE a.vec IS NOT NULL AND v.vec IS NOT NULL OFFSET 0) q
+        GROUP BY q.sign
+    ) g ON true
+    WHERE b.cold
+), vals AS (
+    SELECT s.mid,s.cold,s.likes,
+      coalesce(max(s.part) FILTER(WHERE s.sign=1),0) AS positive,
+      coalesce(max(s.part) FILTER(WHERE s.sign=-1),0) AS negative,
+      count(s.part) FILTER(WHERE s.sign=1)>0 AS comparable
+    FROM sides s GROUP BY s.mid,s.cold,s.likes
+), weighted AS (
+    SELECT v.*,t.quota,t.p,t.n,
+      CASE WHEN cold THEN plot_cost ELSE coalesce(cf_limit*t.n/nullif(t.n+cf_half,0),0) END * v.negative AS cost
+    FROM vals v CROSS JOIN settings t
+), numbered AS (
+    SELECT w.*,row_number() OVER(PARTITION BY w.cold ORDER BY w.comparable DESC,
+      round((w.positive-w.cost)::numeric,9) DESC,w.likes DESC,w.mid) AS rn
+    FROM weighted w
+), interleaved AS (
+    SELECT z.*,CASE WHEN NOT z.cold THEN z.rn::float8
+      WHEN z.comparable AND z.rn<=z.quota THEN (ARRAY[4.5,7.5,7.75])[z.rn::int]
+      ELSE 1000000+z.rn END AS priority
+    FROM numbered z
+), slate AS (
+    SELECT i.*,row_number() OVER(ORDER BY i.priority,i.mid)::int AS ord
+    FROM interleaved i ORDER BY i.priority,i.mid LIMIT 10
+)
+SELECT r.ord,r.mid,d.title,
+       CASE WHEN r.cold AND NOT r.comparable THEN 'fallback'
+            WHEN r.cold THEN 'plot' WHEN r.p+r.n=0 THEN 'popularity'
+            WHEN r.p=0 THEN 'negative_cf' ELSE 'cf' END,
+       r.positive-r.cost,r.positive,r.cost,r.likes
+FROM slate r JOIN display d USING(mid) ORDER BY r.ord
+$$;
+/************************/
+
+CREATE FUNCTION
+/******** QUERY *********/
+ALTER DATABASE postgres SET search_path = lab,p2,public;
+/************************/
+
+ALTER DATABASE
+/******** QUERY *********/
+ALTER DATABASE postgres SET timezone = 'UTC';
+/************************/
+
+ALTER DATABASE
+/******** QUERY *********/
+ALTER DATABASE postgres SET jit=off;
+/************************/
+
+ALTER DATABASE
+/******** QUERY *********/
+TABLE lab.import_history;
+/************************/
+
+ pass | films | sources | genres | credits | plots | vectors | ratings | viewers 
+------+-------+---------+--------+---------+-------+---------+---------+---------
+    0 |  9204 |    9204 |      0 |       0 |     0 |       0 |       0 |       0
+    1 | 10310 |   24337 |  21390 |   52196 |  9406 |    9406 |   69455 |     615
+    2 | 10310 |   24337 |  21390 |   52196 |  9406 |    9406 |   69455 |     615
+(3 rows)
+
+/******** QUERY *********/
+SELECT count(*) AS mapped_movies,(SELECT count(*) FROM lab.events) AS matched_ratings FROM lab.mapping;
+/************************/
+
+ mapped_movies | matched_ratings 
+---------------+-----------------
+          3708 |           69445
+(1 row)
+
+/******** QUERY *********/
+ANALYZE;
+/************************/
+
+ANALYZE
+/******** QUERY *********/
+COMMIT;
+/************************/
+
+COMMIT
+/******** QUERY *********/
+CREATE OR REPLACE FUNCTION lab.neighbors(seed int)
+RETURNS TABLE(cos_ids int[],euclid_ids int[],pair_count bigint,max_error float8,tie10 boolean)
+LANGUAGE sql STABLE AS $$
+ WITH d AS MATERIALIZED (
+   SELECT v.mid,q.vec <=> v.vec AS dc,q.vec <-> v.vec AS de
+   FROM p2.embedding q CROSS JOIN p2.embedding v WHERE q.mid=seed AND v.mid<>q.mid
+ ), c AS (SELECT * FROM d ORDER BY dc,mid LIMIT 11),
+    e AS (SELECT * FROM d ORDER BY de,mid LIMIT 10)
+ SELECT (SELECT (array_agg(mid ORDER BY dc,mid))[1:10] FROM c),
+        (SELECT array_agg(mid ORDER BY de,mid) FROM e),count(*),max(abs(dc-0.5*de*de)),
+        (SELECT (array_agg(dc ORDER BY dc,mid))[10]=(array_agg(dc ORDER BY dc,mid))[11] FROM c)
+ FROM d
+$$;
+/************************/
+
+CREATE FUNCTION
+/******** QUERY *********/
+SELECT * FROM lab.neighbors(6208);
+/************************/
+
+                       cos_ids                       |                     euclid_ids                      | pair_count |       max_error        | tie10 
+-----------------------------------------------------+-----------------------------------------------------+------------+------------------------+-------
+ {1204,9696,9051,9763,9879,10122,173,8768,9957,9154} | {1204,9696,9051,9763,9879,10122,173,8768,9957,9154} |       9405 | 2.3030352347408467e-07 | f
+(1 row)
+
+/******** QUERY *********/
+CREATE TABLE IF NOT EXISTS lab.neighbor_check(
+ seed int PRIMARY KEY,cos_ids int[],euclid_ids int[],pair_count bigint,max_error float8,tie10 boolean
+);
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE OR REPLACE PROCEDURE lab.check_range(first_id int,last_id int)
+LANGUAGE plpgsql SET jit=off AS $$
+DECLARE first_mid int;
+BEGIN
+ FOR first_mid IN first_id..last_id BY 500 LOOP
+  INSERT INTO lab.neighbor_check
+  SELECT v.mid,n.* FROM p2.embedding v CROSS JOIN LATERAL lab.neighbors(v.mid) n
+  WHERE v.mid BETWEEN first_mid AND least(last_id,first_mid+499)
+    AND NOT EXISTS(SELECT FROM lab.neighbor_check t WHERE t.seed=v.mid);
+  RAISE NOTICE 'Through mid %',least(last_id,first_mid+499);
+ END LOOP;
+END $$;
+/************************/
+
+CREATE PROCEDURE
+/******** QUERY *********/
+CREATE OR REPLACE VIEW lab.distance_summary AS
+SELECT count(*) AS queries,sum(pair_count) AS directed_pairs,
+       count(*) FILTER(WHERE cos_ids=euclid_ids) AS same_order,
+       count(*) FILTER(WHERE cos_ids @> euclid_ids AND euclid_ids @> cos_ids) AS same_set,
+       sum((SELECT count(*) FROM generate_series(1,10) k WHERE cos_ids[k]=euclid_ids[k])) AS same_slots,
+       max(max_error) AS max_residual,count(*) FILTER(WHERE tie10) AS ties_10_11,
+       (SELECT max(abs(vector_norm(vec)-1)) FROM p2.embedding) AS max_norm_error
+FROM lab.neighbor_check;
+/************************/
+
+CREATE VIEW
+/******** QUERY *********/
+CALL lab.check_range(1,10310);
+/************************/
+
+CALL
+/******** QUERY *********/
+TABLE lab.distance_summary;
+/************************/
+
+ queries | directed_pairs | same_order | same_set | same_slots |      max_residual      | ties_10_11 |    max_norm_error     
+---------+----------------+------------+----------+------------+------------------------+------------+-----------------------
+    9406 |       88463430 |       9406 |     9406 |      94060 | 4.2344682316119986e-07 |          1 | 1.455196203536957e-07
+(1 row)
+
+/******** QUERY *********/
+SELECT seed,cos_ids,euclid_ids FROM lab.neighbor_check WHERE cos_ids<>euclid_ids;
+/************************/
+
+ seed | cos_ids | euclid_ids 
+------+---------+------------
+(0 rows)
+

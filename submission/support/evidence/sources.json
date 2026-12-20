@@ -1,0 +1,35 @@
+{
+  "sha256": {
+    "filmdb(1).sql": "d62a7bb001192099e8db7c48cd9ef43e1107b870732f711625043e32c6c4c1d9",
+    "wiki_movie_plots_deduped.csv": "e5450142ff22420ec2229ab1ee5a567e771f001fc04ac9d7960b533c88e5993c",
+    "TMDB_movie_dataset_v11.csv": "0e59237db87590d3118765060ba611b2310c736cff4f42ee00f70b45f4bbdb61",
+    "ml-latest-small.zip": "696d65a3dfceac7c45750ad32df2c259311949efec81f0f144fdfb91ebc9e436",
+    "chinese.json": "28b1a83116ec6c76fd04f68847f75c8484ffc03debe5081474c73c1525d4717d",
+    "movie_vectors_mpnet768.csv": "199fc2bdf8e9a62a210829b20bfc1b2fead231341203dc971dc9997657d19f7a",
+    "kaggle_plots.csv": "59ad737961566488d3b4f4a050c1693d96a8ae1840afb4f8cae7edce71992b74",
+    "movie_plots_sql.csv": "3d2ea68a1a3ac5c2c108b43d2f0a8c301af0e430bde3cee9e9e6c01706d4badf"
+  },
+  "funnel": {
+    "wiki_keys": 6086,
+    "has_match": 4458,
+    "one_to_one": 4293,
+    "meta": 3569,
+    "people": 2778,
+    "overlap": 2466,
+    "kept": 1100
+  },
+  "ml": {
+    "plots": 8300,
+    "archive_matches": 8119,
+    "movies": 3708,
+    "ratings": 69445,
+    "users": 610
+  },
+  "old_genres": 8038,
+  "new": 1106,
+  "new_cn": 60,
+  "old": 9204,
+  "total": 10310,
+  "old_tmdb": 8119,
+  "first_new": 9205
+}

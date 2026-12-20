@@ -1,0 +1,65 @@
+\set ON_ERROR_STOP on
+\encoding UTF8
+\ir engine.sql
+BEGIN;
+CREATE TEMP TABLE ref(id int,split text,question text,target text,slots jsonb,expected jsonb);
+\copy ref FROM 'nlq/gold.csv' CSV
+CREATE TEMP TABLE paired(arch text,stage text,id int,q text,target text,slots jsonb,expected jsonb,pred text,prob float8,delta float8,retained int);
+\copy paired FROM 'nlq/order-scores.csv' CSV
+INSERT INTO ref SELECT id,'order',q,target,slots,expected FROM paired
+ WHERE arch='set' AND stage='frozen';
+CREATE TEMP TABLE outputs(group_id text,id int,question text,letter text,intent text,elapsed_ms real,tin int,tout int,PRIMARY KEY(group_id,id));
+CREATE TEMP TABLE few (LIKE outputs INCLUDING ALL);
+\if :{?live}
+\copy outputs FROM 'out/qa4-qwen4-live.csv' CSV HEADER
+\copy few FROM 'out/qa4-qwen4-few-live.csv' CSV HEADER
+\else
+\copy outputs FROM 'nlq/qwen4-zero.csv' CSV HEADER
+\copy few FROM 'nlq/qwen4-few.csv' CSV HEADER
+\endif
+CREATE TEMP TABLE incoming AS SELECT 'qwen4' AS method,o.* FROM outputs o UNION ALL SELECT 'qwen4few',f.* FROM few f;
+DO $$ BEGIN
+ IF (SELECT count(*) FROM incoming)<>348 OR EXISTS(
+ SELECT FROM incoming i LEFT JOIN ref r ON r.id=i.id AND i.question=r.question AND
+   i.group_id=CASE WHEN r.split='order' THEN 'order' ELSE 'main' END
+ WHERE r.id IS NULL OR i.intent IS DISTINCT FROM CASE WHEN i.letter ~ '^[A-H]$'
+ THEN (ARRAY['list','count','first','last','year','genre','country','reject'])[ascii(i.letter)-64] ELSE 'invalid' END)
+ THEN RAISE EXCEPTION 'Incomplete or inconsistent predictions';END IF;
+END $$;
+-- Predictions and actual fields are the only inputs to the SQL compiler.
+CREATE TEMP TABLE decisions AS SELECT i.*,qa4.fields(question) AS x,
+ qa4.route(method,NULL,nullif(intent,'invalid'),NULL,0) AS op FROM incoming i;
+CREATE TEMP TABLE executions AS
+ SELECT d.*,e.stmt,e.ans FROM decisions d CROSS JOIN LATERAL qa4.execute_plan(d.op,d.x) e;
+CREATE TEMP TABLE scored AS
+ SELECT e.*,r.split,r.target,r.slots,
+ CASE WHEN e.stmt IS NOT NULL THEN 'answer' WHEN e.intent='invalid' THEN 'format'
+      WHEN e.intent='reject' THEN 'model' WHEN e.x IS NULL THEN 'fields' ELSE 'compiler' END AS action,
+ e.stmt IS NOT NULL AND r.target<>'reject' AND e.ans=r.expected AS ok,
+ CASE WHEN r.target='reject' THEN e.stmt IS NULL ELSE e.stmt IS NOT NULL AND e.ans=r.expected END AS correct,
+ r.target<>'reject' AND e.stmt IS NOT NULL AND e.op=r.target AND e.x=r.slots AS exact_plan
+ FROM executions e JOIN ref r USING(id,question);
+CREATE TEMP VIEW summary AS
+ SELECT split,method,count(*) AS n,count(*) FILTER(WHERE target<>'reject') AS answerable,
+ count(*) FILTER(WHERE intent=target AND target<>'reject') AS intent_hits,
+ count(*) FILTER(WHERE exact_plan) AS plans,count(*) FILTER(WHERE ok) AS ok,
+ count(*) FILTER(WHERE NOT correct AND stmt IS NOT NULL) AS wrong,
+ count(*) FILTER(WHERE target<>'reject' AND stmt IS NULL) AS miss,
+ count(*) FILTER(WHERE target='reject' AND action='model') AS model_reject,
+ count(*) FILTER(WHERE target='reject' AND action IN ('fields','compiler')) AS rule_reject,
+ count(*) FILTER(WHERE action='format') AS invalid,
+ count(*) FILTER(WHERE correct) AS correct,
+ round(percentile_cont(.5) WITHIN GROUP(ORDER BY elapsed_ms)::numeric,2) AS median_ms
+ FROM scored GROUP BY split,method ORDER BY split,method;
+CREATE TEMP VIEW order_stats AS
+ SELECT method,count(*) AS pairs,count(*) FILTER(WHERE hits=2) AS both_correct,
+ sum(hits) FILTER(WHERE (pair-1)%6<3) AS positive_first,
+ sum(hits) FILTER(WHERE (pair-1)%6>=3) AS negative_first
+ FROM (SELECT method,(id+1)/2 AS pair,count(*) FILTER(WHERE ok) AS hits FROM scored
+ WHERE split='order' GROUP BY method,(id+1)/2) p GROUP BY method ORDER BY method;
+TABLE summary;
+TABLE order_stats;
+\copy (SELECT * FROM summary) TO 'out/qa4-qwen4-metrics.csv' CSV HEADER
+\copy (SELECT * FROM order_stats) TO 'out/qa4-qwen4-order.csv' CSV HEADER
+\copy (SELECT * FROM scored ORDER BY method,group_id,id) TO 'out/qa4-qwen4-results.csv' CSV HEADER
+COMMIT;

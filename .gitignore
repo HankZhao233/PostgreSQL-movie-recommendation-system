@@ -1,0 +1,5 @@
+/submission/support/out/
+/submission/support/logs/
+/submission/build/
+**/__pycache__/
+*.pyc

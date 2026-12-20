@@ -1,0 +1,6 @@
+selected,alternative,both,win,loss,neither,two_sided_p
+pos,legacy,13,47,1,9,3.481659405224491e-13
+pos,cue,47,13,6,4,0.1670684814453125
+pos,mean,51,9,2,8,0.0654296875
+pos,set,60,0,3,7,0.25
+pos,hybrid,54,6,6,4,1

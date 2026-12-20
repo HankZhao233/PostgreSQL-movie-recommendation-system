@@ -1,0 +1,878 @@
+/******** QUERY *********/
+SELECT *,films-lag(films) OVER(ORDER BY pass) AS delta FROM lab.import_history ORDER BY pass;
+/************************/
+
+ pass | films | sources | genres | credits | plots | vectors | ratings | viewers | delta 
+------+-------+---------+--------+---------+-------+---------+---------+---------+-------
+    0 |  9204 |    9204 |      0 |       0 |     0 |       0 |       0 |       0 |      
+    1 | 10310 |   24337 |  21390 |   52196 |  9406 |    9406 |   69455 |     615 |  1106
+    2 | 10310 |   24337 |  21390 |   52196 |  9406 |    9406 |   69455 |     615 |     0
+(3 rows)
+
+/******** QUERY *********/
+SELECT current_database(),current_user,version(),extversion AS pgvector
+FROM pg_extension WHERE extname='vector';
+/************************/
+
+ current_database | current_user |                                 version                                 | pgvector 
+------------------+--------------+-------------------------------------------------------------------------+----------
+ postgres         | film_lab     | PostgreSQL 18.6 on x86_64-windows, compiled by msvc-19.44.35228, 64-bit | 0.8.7
+(1 row)
+
+/******** QUERY *********/
+WITH flags AS (
+ SELECT a.mid, a.yr,
+   EXISTS(SELECT FROM p2.classified c WHERE c.mid=a.mid) AS genre,
+   EXISTS(SELECT FROM p2.plot p WHERE p.mid=a.mid AND btrim(p.body)<>'') AS plot,
+   EXISTS(SELECT FROM p2.produced p WHERE p.mid=a.mid AND p.country='China') AS china,
+   EXISTS(SELECT FROM p2.credit c WHERE c.mid=a.mid AND c.role='A') AS actor,
+   EXISTS(SELECT FROM p2.credit c WHERE c.mid=a.mid AND c.role='D') AS director,
+   EXISTS(SELECT FROM p2.origin o WHERE o.mid=a.mid) AS sourced
+ FROM p2.added a
+)
+SELECT count(*) AS added,count(*) FILTER(WHERE genre AND plot) AS joint,
+       round(100*avg((genre AND plot)::int),2) AS joint_pct,
+       count(*) FILTER(WHERE china AND yr>=2024) AS recent_cn,
+       count(*) FILTER(WHERE NOT(actor AND director AND sourced)) AS incomplete
+FROM flags;
+/************************/
+
+ added | joint | joint_pct | recent_cn | incomplete 
+-------+-------+-----------+-----------+------------
+  1106 |  1106 |    100.00 |         6 |          0
+(1 row)
+
+/******** QUERY *********/
+SELECT a.mid,a.title,a.yr,o.external_id,
+ (SELECT string_agg(label,', ' ORDER BY label) FROM p2.classified WHERE mid=a.mid) AS genres,
+ (SELECT count(*) FROM p2.credit WHERE mid=a.mid AND role='A') AS actors,
+ (SELECT length(body) FROM p2.plot WHERE mid=a.mid) AS plot_length
+FROM p2.added a JOIN p2.origin o USING(mid)
+WHERE o.src='enwiki' AND a.yr>=2024
+ AND EXISTS (SELECT FROM p2.produced WHERE mid=a.mid AND country='China')
+ORDER BY a.yr,a.mid;
+/************************/
+
+  mid  |        title         |  yr  |             external_id              |            genres             | actors | plot_length 
+-------+----------------------+------+--------------------------------------+-------------------------------+--------+-------------
+ 10309 | 热辣滚烫             | 2024 | YOLO_(film)                          | Comedy, Drama                 |      2 |         139
+ 10305 | 哪吒之魔童闹海       | 2025 | Ne_Zha_2                             | Adventure, Animation, Fantasy |      3 |         145
+ 10306 | 唐探1900             | 2025 | Detective_Chinatown_1900             | Comedy, Mystery               |      3 |         133
+ 10307 | 南京照相馆           | 2025 | Dead_to_Rights_(film)                | Drama, History                |      3 |         160
+ 10308 | 封神第二部：战火西岐 | 2025 | Creation_of_the_Gods_II:_Demon_Force | Action, Fantasy               |      4 |         145
+ 10310 | 罗小黑战记2          | 2025 | The_Legend_of_Hei_2                  | Action, Adventure, Animation  |      3 |         164
+(6 rows)
+
+/******** QUERY *********/
+SELECT d.mid,d.title,count(*) AS joined_rows,count(DISTINCT c.pid) AS actors,
+       count(DISTINCT g.label) AS genres
+FROM p2.display d JOIN p2.credit c USING(mid) JOIN p2.classified g USING(mid)
+WHERE d.mid=10305 AND c.role='A' GROUP BY d.mid,d.title;
+/************************/
+
+  mid  |     title      | joined_rows | actors | genres 
+-------+----------------+-------------+--------+--------
+ 10305 | 哪吒之魔童闹海 |           9 |      3 |      3
+(1 row)
+
+/******** QUERY *********/
+SELECT rel.relname AS relation,con.conname,pg_get_constraintdef(con.oid) AS rule
+FROM pg_constraint con JOIN pg_class rel ON rel.oid=con.conrelid
+WHERE rel.relnamespace='p2'::regnamespace AND con.contype IN ('p','u','f','c')
+ORDER BY relation,con.contype,con.conname;
+/************************/
+
+   relation   |         conname          |                                          rule                                          
+--------------+--------------------------+----------------------------------------------------------------------------------------
+ alias        | alias_name_check         | CHECK ((btrim(name) <> ''::text))
+ alias        | alias_mid_fkey           | FOREIGN KEY (mid) REFERENCES film(mid)
+ alias        | alias_pkey               | PRIMARY KEY (mid, name)
+ classified   | classified_label_fkey    | FOREIGN KEY (label) REFERENCES genre(label)
+ classified   | classified_mid_fkey      | FOREIGN KEY (mid) REFERENCES film(mid)
+ classified   | classified_pkey          | PRIMARY KEY (mid, label)
+ country      | country_name_check       | CHECK ((btrim(name) <> ''::text))
+ country      | country_pkey             | PRIMARY KEY (name)
+ credit       | credit_role_check        | CHECK ((role = ANY (ARRAY['D'::bpchar, 'A'::bpchar])))
+ credit       | credit_mid_fkey          | FOREIGN KEY (mid) REFERENCES film(mid)
+ credit       | credit_pid_fkey          | FOREIGN KEY (pid) REFERENCES person(pid)
+ credit       | credit_pkey              | PRIMARY KEY (mid, pid, role)
+ embedding    | embedding_vec_check      | CHECK ((abs((vector_norm(vec) - (1)::double precision)) < (0.0001)::double precision))
+ embedding    | embedding_mid_fkey       | FOREIGN KEY (mid) REFERENCES plot(mid)
+ embedding    | embedding_pkey           | PRIMARY KEY (mid)
+ feedback     | feedback_sign_check      | CHECK ((sign = ANY (ARRAY['-1'::integer, 0, 1])))
+ feedback     | feedback_mid_fkey        | FOREIGN KEY (mid) REFERENCES film(mid)
+ feedback     | feedback_uid_fkey        | FOREIGN KEY (uid) REFERENCES viewer(uid)
+ feedback     | feedback_pkey            | PRIMARY KEY (uid, mid)
+ film         | film_title_check         | CHECK ((btrim(title) <> ''::text))
+ film         | film_yr_check            | CHECK (((yr >= 1800) AND (yr <= 2200)))
+ film         | film_pkey                | PRIMARY KEY (mid)
+ genre        | genre_label_check        | CHECK ((btrim(label) <> ''::text))
+ genre        | genre_pkey               | PRIMARY KEY (label)
+ origin       | origin_external_id_check | CHECK ((external_id <> ''::text))
+ origin       | origin_mid_fkey          | FOREIGN KEY (mid) REFERENCES film(mid)
+ origin       | origin_pkey              | PRIMARY KEY (src, external_id)
+ origin       | origin_mid_src_key       | UNIQUE (mid, src)
+ person       | person_pkey              | PRIMARY KEY (pid)
+ person_alias | person_alias_pid_fkey    | FOREIGN KEY (pid) REFERENCES person(pid)
+ person_alias | person_alias_pkey        | PRIMARY KEY (pid, name)
+ plot         | plot_body_check          | CHECK ((btrim(body) <> ''::text))
+ plot         | plot_mid_fkey            | FOREIGN KEY (mid) REFERENCES film(mid)
+ plot         | plot_pkey                | PRIMARY KEY (mid)
+ produced     | produced_country_fkey    | FOREIGN KEY (country) REFERENCES country(name)
+ produced     | produced_mid_fkey        | FOREIGN KEY (mid) REFERENCES film(mid)
+ produced     | produced_pkey            | PRIMARY KEY (mid, country)
+ viewer       | viewer_pkey              | PRIMARY KEY (uid)
+ viewer       | viewer_src_ext_key       | UNIQUE (src, ext)
+(39 rows)
+
+/******** QUERY *********/
+SELECT * FROM p2.similar(6208);
+/************************/
+
+  mid  |        title        |     similarity     | method 
+-------+---------------------+--------------------+--------
+  1204 | Rush Hour           | 0.7123899843576583 | plot
+  9696 | 解救吾先生          | 0.7104885962459891 | plot
+  9051 | 警察故事4之简单任务 | 0.7007844865789703 | plot
+  9763 | 魔警                | 0.6953910796460834 | plot
+  9879 | 撕票風雲            | 0.6885650548766564 | plot
+ 10122 | Red Wine            |  0.683219214773751 | plot
+   173 | 警察故事            | 0.6801439726395602 | plot
+  8768 | Peomjoedosi         |  0.673229356802385 | plot
+  9957 | 滅門                | 0.6720921001461777 | plot
+  9154 | Hostage             | 0.6691945394633576 | plot
+(10 rows)
+
+/******** QUERY *********/
+SELECT * FROM p2.similar(6207);
+/************************/
+
+ mid  |      title       | similarity |     method     
+------+------------------+------------+----------------
+ 6208 | 寒战             |          3 | shared credits
+ 1977 | 李小龍           |          2 | shared credits
+ 6206 | 监狱风云         |          2 | shared credits
+ 9130 | 西游记之大闹天宫 |          2 | shared credits
+  967 | 智取威虎山       |          1 | shared credits
+  980 | 让子弹飞         |          1 | shared credits
+  987 | 匆匆那年         |          1 | shared credits
+ 1497 | 堕落天使         |          1 | shared credits
+ 1633 | 龍虎風雲         |          1 | shared credits
+ 1730 | A-1頭條          |          1 | shared credits
+(10 rows)
+
+/******** QUERY *********/
+SELECT * FROM p2.similar(33);
+/************************/
+
+ mid  |          title           |     similarity     |     method     
+------+--------------------------+--------------------+----------------
+ 2328 | La Beauté du diable      |                0.7 | country + year
+ 1606 | Cairo Station            |               0.54 | country + year
+ 6834 | The Nightingale's Prayer | 0.5363636363636364 | country + year
+   10 | Bidaya wa Nihaya         | 0.5333333333333333 | country + year
+ 6942 | Al Nasser Salah Ad-Din   | 0.5266666666666666 | country + year
+   29 | El haram                 | 0.5235294117647059 | country + year
+    2 | Al-mummia                | 0.5190476190476191 | country + year
+ 6835 | The Land                 | 0.5190476190476191 | country + year
+  107 | Zawgat Ragol Mohim       | 0.5102564102564102 | country + year
+ 6836 | Asmaa                    | 0.5063492063492063 | country + year
+(10 rows)
+
+/******** QUERY *********/
+SELECT uid,mid,title,sign FROM p2.feedback JOIN p2.display USING(mid)
+WHERE uid IN (-4,-1) ORDER BY uid,mid;
+/************************/
+
+ uid | mid  |      title      | sign 
+-----+------+-----------------+------
+  -4 |   97 | The Dark Knight |    1
+  -4 |  100 | Titanic         |    0
+  -4 | 1026 | Finding Nemo    |    0
+  -4 | 1037 | Inception       |    1
+  -1 |   97 | The Dark Knight |    1
+  -1 |  100 | Titanic         |    0
+  -1 | 1026 | Finding Nemo    |   -1
+  -1 | 1037 | Inception       |    1
+(8 rows)
+
+/******** QUERY *********/
+SELECT * FROM p2.recommend(-1);
+/************************/
+
+ pos | mid  |                     title                     | route |        score        |       support       |       penalty        | likes 
+-----+------+-----------------------------------------------+-------+---------------------+---------------------+----------------------+-------
+   1 |  310 | The Departed                                  | cf    |  0.4672243506100685 |  0.4940616026161532 |  0.02683725200608466 |    90
+   2 | 1017 | The Dark Knight Rises                         | cf    | 0.44463101909423397 | 0.46480527018319406 |  0.02017425108896008 |    55
+   3 | 2570 | Fight Club                                    | cf    |  0.4358509895855141 | 0.46956947496051094 |  0.03371848537499683 |   179
+   4 | 1309 | Shutter Island                                | cf    |  0.4173264252499839 |  0.4353253690107814 | 0.017998943760797446 |    49
+   5 | 7639 | Batman & Robin                                | plot  |  0.5234716296530157 |  0.6173361357703899 |  0.09386450611737424 |     0
+   6 |   42 | Inglourious Basterds                          | cf    |  0.4168262686534673 |  0.4407677021915599 | 0.023941433538092628 |    68
+   7 |  319 | The Lord of the Rings: The Return of the King | cf    |  0.4136929616234085 |   0.448221788115291 | 0.034528826491882485 |   140
+   8 | 1893 | Batman Begins                                 | cf    |  0.4078357879146331 | 0.43356831622713066 | 0.025732528312497577 |    74
+   9 | 1216 | The Matrix                                    | cf    |  0.4040230341571937 |  0.4355245986862707 |    0.031501564529077 |   222
+  10 | 1294 | WALL-E                                        | cf    | 0.39669178880819783 |  0.4216862103187833 | 0.024994421510585466 |    73
+(10 rows)
+
+/******** QUERY *********/
+WITH r AS MATERIALIZED (
+ SELECT v.uid,v.ext,q.* FROM p2.viewer v CROSS JOIN LATERAL p2.recommend(v.uid) q
+ WHERE v.uid BETWEEN -5 AND -1
+)
+SELECT r.uid,r.ext,count(*) AS n,count(DISTINCT r.mid) AS distinct_n,
+ count(f.mid) AS seen,max(abs(r.score-r.support+r.penalty)) AS max_error,
+ string_agg(DISTINCT route,', ' ORDER BY route) AS routes
+FROM r LEFT JOIN p2.feedback f ON f.uid=r.uid AND f.mid=r.mid
+GROUP BY r.uid,r.ext ORDER BY r.uid;
+/************************/
+
+ uid |   ext    | n  | distinct_n | seen |       max_error       |   routes    
+-----+----------+----+------------+------+-----------------------+-------------
+  -5 | myth     | 10 |         10 |    0 |                     0 | cf, plot
+  -4 | positive | 10 |         10 |    0 |                     0 | cf, plot
+  -3 | negative | 10 |         10 |    0 |                     0 | negative_cf
+  -2 | cold     | 10 |         10 |    0 |                     0 | popularity
+  -1 | mixed    | 10 |         10 |    0 | 5.551115123125783e-17 | cf, plot
+(5 rows)
+
+/******** QUERY *********/
+SELECT k,array_agg(pos ORDER BY pos) FILTER(WHERE route='plot') AS plot_positions,
+       array_agg(mid ORDER BY pos) AS ordered_top10
+FROM generate_series(0,3) k CROSS JOIN LATERAL p2.recommend(-1,k)
+GROUP BY k ORDER BY k;
+/************************/
+
+ k | plot_positions |                  ordered_top10                  
+---+----------------+-------------------------------------------------
+ 0 |                | {310,1017,2570,1309,42,319,1893,1216,1294,7807}
+ 1 | {5}            | {310,1017,2570,1309,7639,42,319,1893,1216,1294}
+ 2 | {5,9}          | {310,1017,2570,1309,7639,42,319,1893,9556,1216}
+ 3 | {5,9,10}       | {310,1017,2570,1309,7639,42,319,1893,9556,7839}
+(4 rows)
+
+/******** QUERY *********/
+BEGIN;
+/************************/
+
+BEGIN
+/******** QUERY *********/
+INSERT INTO p2.viewer VALUES(-6,'demo','exercise');
+/************************/
+
+INSERT 0 1
+/******** QUERY *********/
+INSERT INTO p2.feedback VALUES(-6,97,1),(-6,1037,1),(-6,100,0),(-6,1026,0);
+/************************/
+
+INSERT 0 4
+/******** QUERY *********/
+SELECT 'before' AS phase,* FROM p2.recommend(-6);
+/************************/
+
+ phase  | pos | mid  |                     title                     | route |        score        |       support       | penalty | likes 
+--------+-----+------+-----------------------------------------------+-------+---------------------+---------------------+---------+-------
+ before |   1 |  310 | The Departed                                  | cf    |  0.4940616026161532 |  0.4940616026161532 |       0 |    90
+ before |   2 | 2570 | Fight Club                                    | cf    | 0.46956947496051094 | 0.46956947496051094 |       0 |   179
+ before |   3 | 1017 | The Dark Knight Rises                         | cf    | 0.46480527018319406 | 0.46480527018319406 |       0 |    55
+ before |   4 |  319 | The Lord of the Rings: The Return of the King | cf    |   0.448221788115291 |   0.448221788115291 |       0 |   140
+ before |   5 | 7639 | Batman & Robin                                | plot  |  0.6173361357703899 |  0.6173361357703899 |       0 |     0
+ before |   6 |   42 | Inglourious Basterds                          | cf    |  0.4407677021915599 |  0.4407677021915599 |       0 |    68
+ before |   7 | 1216 | The Matrix                                    | cf    |  0.4355245986862707 |  0.4355245986862707 |       0 |   222
+ before |   8 | 1309 | Shutter Island                                | cf    |  0.4353253690107814 |  0.4353253690107814 |       0 |    49
+ before |   9 | 1893 | Batman Begins                                 | cf    | 0.43356831622713066 | 0.43356831622713066 |       0 |    74
+ before |  10 | 1294 | WALL-E                                        | cf    |  0.4216862103187833 |  0.4216862103187833 |       0 |    73
+(10 rows)
+
+/******** QUERY *********/
+UPDATE p2.feedback SET sign=-1 WHERE uid=-6 AND mid=1026;
+/************************/
+
+UPDATE 1
+/******** QUERY *********/
+SELECT 'after' AS phase,* FROM p2.recommend(-6);
+/************************/
+
+ phase | pos | mid  |                     title                     | route |        score        |       support       |       penalty        | likes 
+-------+-----+------+-----------------------------------------------+-------+---------------------+---------------------+----------------------+-------
+ after |   1 |  310 | The Departed                                  | cf    |  0.4672243506100685 |  0.4940616026161532 |  0.02683725200608466 |    90
+ after |   2 | 1017 | The Dark Knight Rises                         | cf    | 0.44463101909423397 | 0.46480527018319406 |  0.02017425108896008 |    55
+ after |   3 | 2570 | Fight Club                                    | cf    |  0.4358509895855141 | 0.46956947496051094 |  0.03371848537499683 |   179
+ after |   4 | 1309 | Shutter Island                                | cf    |  0.4173264252499839 |  0.4353253690107814 | 0.017998943760797446 |    49
+ after |   5 | 7639 | Batman & Robin                                | plot  |  0.5234716296530157 |  0.6173361357703899 |  0.09386450611737424 |     0
+ after |   6 |   42 | Inglourious Basterds                          | cf    |  0.4168262686534673 |  0.4407677021915599 | 0.023941433538092628 |    68
+ after |   7 |  319 | The Lord of the Rings: The Return of the King | cf    |  0.4136929616234085 |   0.448221788115291 | 0.034528826491882485 |   140
+ after |   8 | 1893 | Batman Begins                                 | cf    |  0.4078357879146331 | 0.43356831622713066 | 0.025732528312497577 |    74
+ after |   9 | 1216 | The Matrix                                    | cf    |  0.4040230341571937 |  0.4355245986862707 |    0.031501564529077 |   222
+ after |  10 | 1294 | WALL-E                                        | cf    | 0.39669178880819783 |  0.4216862103187833 | 0.024994421510585466 |    73
+(10 rows)
+
+/******** QUERY *********/
+ROLLBACK;
+/************************/
+
+ROLLBACK
+/******** QUERY *********/
+WITH liked AS (
+    SELECT uid,array_agg(mid) AS films
+    FROM lab.events
+    WHERE stars>=4 AND mid IN (2570,1017,97,1037,1026)
+    GROUP BY uid
+), candidates(tag,i) AS (
+    VALUES ('F',2570),('D',1017)
+), history(j,sign) AS (
+    VALUES (97,1),(1037,1),(1026,-1)
+)
+SELECT tag,i,j,sign,
+       count(*) FILTER (WHERE i=ANY(films)) AS n_i,
+       count(*) FILTER (WHERE j=ANY(films)) AS n_j,
+       count(*) FILTER (WHERE films @> ARRAY[i,j]) AS n_ij
+FROM candidates CROSS JOIN history CROSS JOIN liked
+GROUP BY tag,i,j,sign ORDER BY tag DESC,sign DESC,j;
+/************************/
+
+ tag |  i   |  j   | sign | n_i | n_j | n_ij 
+-----+------+------+------+-----+-----+------
+ F   | 2570 |   97 |    1 | 179 | 112 |   65
+ F   | 2570 | 1037 |    1 | 179 | 107 |   76
+ F   | 2570 | 1026 |   -1 | 179 |  95 |   57
+ D   | 1017 |   97 |    1 |  55 | 112 |   45
+ D   | 1017 | 1037 |    1 |  55 | 107 |   37
+ D   | 1017 | 1026 |   -1 |  55 |  95 |   20
+(6 rows)
+
+/******** QUERY *********/
+CREATE OR REPLACE VIEW lab.pairs AS
+WITH liked AS (
+ SELECT f.uid,f.mid FROM p2.feedback f JOIN p2.viewer v USING(uid)
+ WHERE v.src='movielens' AND f.sign=1 AND f.mid IN (2570,1017,97,1037,1026)
+), examples AS (
+ SELECT i,j FROM (VALUES (2570),(1017)) c(i) CROSS JOIN (VALUES (97),(1037),(1026)) h(j)
+)
+SELECT i,j,(SELECT count(*) FROM liked WHERE mid=i) AS n_i,
+       (SELECT count(*) FROM liked WHERE mid=j) AS n_j,
+       (SELECT count(*) FROM liked a JOIN liked b USING(uid) WHERE a.mid=i AND b.mid=j) AS n_ij
+FROM examples;
+/************************/
+
+CREATE VIEW
+/******** QUERY *********/
+SELECT * FROM lab.pairs ORDER BY i DESC,j;
+/************************/
+
+  i   |  j   | n_i | n_j | n_ij 
+------+------+-----+-----+------
+ 2570 |   97 | 179 | 112 |   65
+ 2570 | 1026 | 179 |  95 |   57
+ 2570 | 1037 | 179 | 107 |   76
+ 1017 |   97 |  55 | 112 |   45
+ 1017 | 1026 |  55 |  95 |   20
+ 1017 | 1037 |  55 | 107 |   37
+(6 rows)
+
+/******** QUERY *********/
+CREATE OR REPLACE VIEW lab.crossing AS
+WITH sim AS (
+ SELECT i,j,alpha,coalesce(n_ij/nullif(sqrt((n_i+alpha::float8)*(n_j+alpha::float8)),0),0) AS s
+ FROM lab.pairs CROSS JOIN unnest(ARRAY[0,1,2,5,10,20,50,100]) alpha
+), parts AS (
+ SELECT alpha,i,avg(s) FILTER(WHERE j IN (97,1037)) AS a,
+        avg(s) FILTER(WHERE j=1026) AS b FROM sim GROUP BY alpha,i
+), both_films AS (
+ SELECT f.alpha,f.a AS a_f,d.a AS a_d,f.b AS b_f,d.b AS b_d,
+        (f.a-d.a)/nullif(f.b-d.b,0) AS lambda_star
+ FROM parts f JOIN parts d USING(alpha) WHERE f.i=2570 AND d.i=1017
+)
+SELECT *,0.5/nullif(lambda_star,0)-1 AS b_star_at_l05_m1 FROM both_films;
+/************************/
+
+CREATE VIEW
+/******** QUERY *********/
+SELECT * FROM lab.crossing ORDER BY alpha;
+/************************/
+
+ alpha |         a_f         |         a_d         |         b_f         |         b_d         |     lambda_star      |   b_star_at_l05_m1   
+-------+---------------------+---------------------+---------------------+---------------------+----------------------+----------------------
+     0 |   0.504112083034708 |  0.5278327801261944 |  0.4371057681087799 | 0.27668578554642986 | -0.14786622409877725 |   -4.381434827645231
+     1 |  0.5004241518797143 |  0.5207298372158347 |  0.4336136913582565 |  0.2727723627949905 | -0.12624668993661783 |   -4.960499877272229
+     2 | 0.49679132909430723 |   0.513825400673018 |  0.4301794907462468 | 0.26897176986827714 | -0.10566535824673752 |   -5.731919791843774
+     5 | 0.48621112308629044 |  0.4942199696341356 | 0.42020957504145684 | 0.25819888974716115 | -0.04943406376744188 |  -11.114483048616135
+    10 | 0.46956947496051094 | 0.46480527018319406 |   0.404621824499962 | 0.24209101306752098 | 0.029312625312876157 |   16.057496374450125
+    20 | 0.43955714872663154 |  0.4156902506773899 |  0.3767900253206327 | 0.21535276082326618 |   0.1478400796962895 |    2.382032808878072
+    50 |  0.3691445910453617 | 0.31660420385826427 | 0.31280458729509786 | 0.16208817969462155 |  0.34860429613193206 |   0.4342909870817284
+   100 | 0.29175634507548537 | 0.22740305725561147 |  0.2443742536516646 | 0.11503946170861017 |  0.49757135611435777 | 0.004880996174313701
+(8 rows)
+
+/******** QUERY *********/
+WITH trials(l,b) AS (VALUES (0.029::float8,0),(0.030,0),(0.5,16),(0.5,17),(0.5,5))
+SELECT l,b,l/(1+b) AS lambda,r.pos,r.mid,r.title,r.support,r.penalty,r.score,
+       abs(r.score-CASE r.mid WHEN 2570 THEN a_f-l/(1+b)*b_f ELSE a_d-l/(1+b)*b_d END) AS abs_error
+FROM trials CROSS JOIN lab.crossing x
+CROSS JOIN LATERAL p2.recommend(-1,1,x.alpha,l,b) r
+WHERE x.alpha=10 AND r.mid IN (2570,1017)
+ORDER BY l,b,r.pos;
+/************************/
+
+   l   | b  |        lambda        | pos | mid  |         title         |       support       |        penalty        |        score        | abs_error 
+-------+----+----------------------+-----+------+-----------------------+---------------------+-----------------------+---------------------+-----------
+ 0.029 |  0 |                0.029 |   2 | 2570 | Fight Club            | 0.46956947496051094 |  0.011734032910498899 | 0.45783544205001203 |         0
+ 0.029 |  0 |                0.029 |   3 | 1017 | The Dark Knight Rises | 0.46480527018319406 |  0.007020639378958109 |   0.457784630804236 |         0
+  0.03 |  0 |                 0.03 |   2 | 1017 | The Dark Knight Rises | 0.46480527018319406 |  0.007262730392025629 | 0.45754253979116843 |         0
+  0.03 |  0 |                 0.03 |   3 | 2570 | Fight Club            | 0.46956947496051094 |  0.012138654734998859 | 0.45743082022551207 |         0
+   0.5 |  5 |  0.08333333333333333 |   2 | 1017 | The Dark Knight Rises | 0.46480527018319406 |   0.02017425108896008 | 0.44463101909423397 |         0
+   0.5 |  5 |  0.08333333333333333 |   3 | 2570 | Fight Club            | 0.46956947496051094 |   0.03371848537499683 |  0.4358509895855141 |         0
+   0.5 | 16 | 0.029411764705882353 |   2 | 1017 | The Dark Knight Rises | 0.46480527018319406 |  0.007120323913750617 | 0.45768494626944345 |         0
+   0.5 | 16 | 0.029411764705882353 |   3 | 2570 | Fight Club            | 0.46956947496051094 |  0.011900641897057706 | 0.45766883306345324 |         0
+   0.5 | 17 | 0.027777777777777776 |   2 | 2570 | Fight Club            | 0.46956947496051094 |  0.011239495124998944 |   0.458329979835512 |         0
+   0.5 | 17 | 0.027777777777777776 |   3 | 1017 | The Dark Knight Rises | 0.46480527018319406 | 0.0067247503629866935 | 0.45808051982020737 |         0
+(10 rows)
+
+/******** QUERY *********/
+SELECT m,0.5*m/(m+5) AS legacy,0.75*m/(m+20) AS candidate
+FROM generate_series(0,40) m ORDER BY m;
+/************************/
+
+ m  |         legacy         |       candidate        
+----+------------------------+------------------------
+  0 | 0.00000000000000000000 | 0.00000000000000000000
+  1 | 0.08333333333333333333 | 0.03571428571428571429
+  2 | 0.14285714285714285714 | 0.06818181818181818182
+  3 | 0.18750000000000000000 | 0.09782608695652173913
+  4 | 0.22222222222222222222 | 0.12500000000000000000
+  5 | 0.25000000000000000000 | 0.15000000000000000000
+  6 | 0.27272727272727272727 | 0.17307692307692307692
+  7 | 0.29166666666666666667 | 0.19444444444444444444
+  8 | 0.30769230769230769231 | 0.21428571428571428571
+  9 | 0.32142857142857142857 | 0.23275862068965517241
+ 10 | 0.33333333333333333333 | 0.25000000000000000000
+ 11 | 0.34375000000000000000 | 0.26612903225806451613
+ 12 | 0.35294117647058823529 | 0.28125000000000000000
+ 13 | 0.36111111111111111111 | 0.29545454545454545455
+ 14 | 0.36842105263157894737 | 0.30882352941176470588
+ 15 | 0.37500000000000000000 | 0.32142857142857142857
+ 16 | 0.38095238095238095238 | 0.33333333333333333333
+ 17 | 0.38636363636363636364 | 0.34459459459459459459
+ 18 | 0.39130434782608695652 | 0.35526315789473684211
+ 19 | 0.39583333333333333333 | 0.36538461538461538462
+ 20 | 0.40000000000000000000 | 0.37500000000000000000
+ 21 | 0.40384615384615384615 | 0.38414634146341463415
+ 22 | 0.40740740740740740741 | 0.39285714285714285714
+ 23 | 0.41071428571428571429 | 0.40116279069767441860
+ 24 | 0.41379310344827586207 | 0.40909090909090909091
+ 25 | 0.41666666666666666667 | 0.41666666666666666667
+ 26 | 0.41935483870967741935 | 0.42391304347826086957
+ 27 | 0.42187500000000000000 | 0.43085106382978723404
+ 28 | 0.42424242424242424242 | 0.43750000000000000000
+ 29 | 0.42647058823529411765 | 0.44387755102040816327
+ 30 | 0.42857142857142857143 | 0.45000000000000000000
+ 31 | 0.43055555555555555556 | 0.45588235294117647059
+ 32 | 0.43243243243243243243 | 0.46153846153846153846
+ 33 | 0.43421052631578947368 | 0.46698113207547169811
+ 34 | 0.43589743589743589744 | 0.47222222222222222222
+ 35 | 0.43750000000000000000 | 0.47727272727272727273
+ 36 | 0.43902439024390243902 | 0.48214285714285714286
+ 37 | 0.44047619047619047619 | 0.48684210526315789474
+ 38 | 0.44186046511627906977 | 0.49137931034482758621
+ 39 | 0.44318181818181818182 | 0.49576271186440677966
+ 40 | 0.44444444444444444444 | 0.50000000000000000000
+(41 rows)
+
+/******** QUERY *********/
+SELECT to_regclass('lab.cohort') IS NULL AS need_split 
+/************************/
+
+/******** QUERY *********/
+SELECT to_regclass('lab.grid') IS NULL AS need_validation 
+/************************/
+
+/******** QUERY *********/
+SELECT signal,a,l,b,macro_ndcg,known_low FROM lab.winners ORDER BY signal;
+/************************/
+
+ signal | a  |  l   | b  |     macro_ndcg      | known_low 
+--------+----+------+----+---------------------+-----------
+ CC     | 32 |  0.5 |  0 | 0.05995506438782954 |         7
+ CF     | 10 | 0.75 | 20 | 0.13054421036365305 |        11
+ EE     | 32 |  0.5 |  0 | 0.05896178672594506 |         7
+(3 rows)
+
+/******** QUERY *********/
+SELECT s.task, sum(s.users) AS users, g.configs, min(c.locked_at) AS locked_at
+FROM lab.sizes s
+JOIN (SELECT task,count(*) AS configs FROM lab.grid WHERE signal IN ('CF','CC') GROUP BY task) g USING(task)
+JOIN (SELECT task,min(locked_at) AS locked_at FROM lab.control GROUP BY task) c USING(task)
+WHERE win IN (2003,2007,2011)
+GROUP BY s.task,g.configs ORDER BY s.task;
+/************************/
+
+ task | users | configs |           locked_at           
+------+-------+---------+-------------------------------
+ cf   |   218 |     400 | 2026-12-17 01:42:03.630855+00
+ plot |   165 |      50 | 2026-12-17 01:42:03.630855+00
+(2 rows)
+
+/******** QUERY *********/
+SELECT c.task,c.method,g.a,g.l,CASE WHEN c.task='cf' THEN g.b END AS b,
+       round(g.v2003::numeric,6) AS v2003,round(g.v2007::numeric,6) AS v2007,
+       round(g.v2011::numeric,6) AS v2011,round(g.macro_ndcg::numeric,6) AS mean3,
+       g.place
+FROM lab.control c JOIN lab.grid g USING(pid)
+WHERE c.method IN ('legacy','selected')
+ORDER BY c.task,c.method;
+/************************/
+
+ task |  method  | a  |  l   | b  |  v2003   |  v2007   |  v2011   |  mean3   | place 
+------+----------+----+------+----+----------+----------+----------+----------+-------
+ cf   | legacy   | 10 |  0.5 |  5 | 0.105101 | 0.155044 | 0.130817 | 0.130321 |     4
+ cf   | selected | 10 | 0.75 | 20 | 0.104400 | 0.154305 | 0.132927 | 0.130544 |     1
+ plot | legacy   | 12 |  0.5 |    | 0.042255 | 0.064915 | 0.052043 | 0.053071 |    22
+ plot | selected | 32 |  0.5 |    | 0.045471 | 0.060815 | 0.073579 | 0.059955 |     1
+(4 rows)
+
+/******** QUERY *********/
+WITH variants AS (
+    SELECT v.experiment,g.a,g.l,g.b,g.macro_ndcg,
+           row_number() OVER(PARTITION BY v.experiment ORDER BY g.place) AS rn
+    FROM lab.grid g
+    CROSS JOIN LATERAL (VALUES
+        ('1 alpha only',g.l=0.5 AND g.b=5),
+        ('2 L only',g.a=10 AND (g.b=5 OR g.l=0)),
+        ('3 L and b',g.a=10),
+        ('4 all',true)
+    ) v(experiment,keep)
+    WHERE g.signal='CF' AND v.keep
+)
+SELECT experiment,a,l,b,round(macro_ndcg::numeric,6) AS mean3
+FROM variants WHERE rn=1 ORDER BY experiment;
+/************************/
+
+  experiment  | a  |  l   | b  |  mean3   
+--------------+----+------+----+----------
+ 1 alpha only | 10 |  0.5 |  5 | 0.130321
+ 2 L only     | 10 | 0.25 |  5 | 0.130347
+ 3 L and b    | 10 | 0.75 | 20 | 0.130544
+ 4 all        | 10 | 0.75 | 20 | 0.130544
+(4 rows)
+
+/******** QUERY *********/
+SELECT a AS alpha, round(macro_ndcg::numeric, 6) AS ndcg
+FROM lab.grid
+WHERE signal='CF' AND l=0.5 AND b=5
+ORDER BY a;
+/************************/
+
+ alpha |   ndcg   
+-------+----------
+     0 | 0.115891
+     1 | 0.121759
+     2 | 0.126767
+     5 | 0.128851
+    10 | 0.130321
+    20 | 0.127829
+    50 | 0.123841
+   100 | 0.121688
+(8 rows)
+
+/******** QUERY *********/
+SELECT to_regclass('lab.review') IS NULL AS need_review 
+/************************/
+
+/******** QUERY *********/
+SELECT to_regclass('lab.decision') IS NULL AS need_comparison 
+/************************/
+
+/******** QUERY *********/
+TABLE lab.decision;
+/************************/
+
+ task | chosen_a | chosen_l | chosen_b |    chosen_score     |    default_score    |         delta         |        lower95        |        upper95        | chosen_low | default_low | adopt 
+------+----------+----------+----------+---------------------+---------------------+-----------------------+-----------------------+-----------------------+------------+-------------+-------
+ cf   |       10 |     0.75 |       20 | 0.13139589563841336 | 0.13415352958176283 |  -0.00275763394334945 |  -0.00733901381381901 | 0.0014384764173846652 |         14 |          16 | f
+ plot |       32 |      0.5 |        0 | 0.10461609833156472 | 0.11148745530628591 | -0.006871356974721181 | -0.015480292404567289 | 0.0029032770374721297 |          8 |           8 | f
+(2 rows)
+
+/******** QUERY *********/
+COPY  ( SELECT * FROM lab.grid ORDER BY signal,place ) TO STDOUT CSV HEADER
+/************************/
+
+COPY 503
+/******** QUERY *********/
+COPY  ( SELECT * FROM lab.methods ORDER BY task,method ) TO STDOUT CSV HEADER
+/************************/
+
+COPY 30
+/******** QUERY *********/
+COPY  ( SELECT * FROM lab.effects ORDER BY task,first_method,second_method,segment ) TO STDOUT CSV HEADER
+/************************/
+
+COPY 20
+/******** QUERY *********/
+COPY  ( SELECT * FROM lab.decision ORDER BY task ) TO STDOUT CSV HEADER
+/************************/
+
+COPY 2
+/******** QUERY *********/
+COPY  ( SELECT win,t.task,signal,a,l,b,uid,array_to_string ( slate, ',' ) AS ids,ndcg,hits,low,relevant FROM ( TABLE lab.dev UNION ALL TABLE lab.review ) t JOIN lab.param p USING ( pid ) ORDER BY win,signal,a,l,b,uid ) TO STDOUT CSV HEADER
+/************************/
+
+COPY 106599
+/******** QUERY *********/
+SELECT c.method,max(g.relevant) AS relevant,
+       array_agg(g.pos ORDER BY g.pos) FILTER(WHERE g.dcg>0) AS hit_positions,
+       round(sum(g.dcg)::numeric,6) AS dcg,round(max(g.idcg)::numeric,6) AS idcg,
+       round((sum(g.dcg)/max(g.idcg))::numeric,6) AS ndcg
+FROM lab.gain g JOIN lab.control c USING(pid)
+WHERE g.win=2015 AND g.uid=76 AND c.task='cf' AND c.method IN ('old_positive','legacy')
+GROUP BY c.method ORDER BY c.method DESC;
+/************************/
+
+    method    | relevant | hit_positions |   dcg    |   idcg   |   ndcg   
+--------------+----------+---------------+----------+----------+----------
+ old_positive |        8 | {1}           | 1.000000 | 3.953465 | 0.252943
+ legacy       |        8 | {1,10}        | 1.289065 | 3.953465 | 0.326060
+(2 rows)
+
+/******** QUERY *********/
+WITH rows_to_write(idx,task,first_method,second_method) AS (VALUES
+    (1,'cf','legacy','old_positive'),
+    (2,'cf','legacy','old_fixed'),
+    (3,'cf','selected','legacy'),
+    (4,'plot','legacy','mean'),
+    (5,'plot','selected','legacy')
+)
+SELECT x.idx AS row_no,x.task,e.users,
+       round(a.ndcg::numeric,6) AS ndcg_a,round(b.ndcg::numeric,6) AS ndcg_b,
+       round(e.delta::numeric,6) AS delta,
+       round(e.lower95::numeric,6) AS lower95,round(e.upper95::numeric,6) AS upper95,
+       a.known_low AS low_a,b.known_low AS low_b
+FROM rows_to_write x JOIN lab.effects e USING(task,first_method,second_method)
+JOIN lab.methods a ON a.task=x.task AND a.method=x.first_method
+JOIN lab.methods b ON b.task=x.task AND b.method=x.second_method
+WHERE e.segment='all' ORDER BY x.idx;
+/************************/
+
+ row_no | task | users |  ndcg_a  |  ndcg_b  |   delta   |  lower95  | upper95  | low_a | low_b 
+--------+------+-------+----------+----------+-----------+-----------+----------+-------+-------
+      1 | cf   |   140 | 0.134154 | 0.123657 |  0.010497 |  0.003422 | 0.018801 |    16 |    15
+      2 | cf   |   140 | 0.134154 | 0.135021 | -0.000868 | -0.008623 | 0.006864 |    16 |    14
+      3 | cf   |   140 | 0.131396 | 0.134154 | -0.002758 | -0.007339 | 0.001438 |    14 |    16
+      4 | plot |    96 | 0.111487 | 0.041477 |  0.070010 |  0.031394 | 0.111529 |     8 |     4
+      5 | plot |    96 | 0.104616 | 0.111487 | -0.006871 | -0.015480 | 0.002903 |     8 |     8
+(5 rows)
+
+/******** QUERY *********/
+SELECT first_method,second_method,segment,users,changed_order,
+       round(delta::numeric,6) AS delta,round(lower95::numeric,6) AS lower95,
+       round(upper95::numeric,6) AS upper95
+FROM lab.effects WHERE task='cf' AND
+   (first_method,second_method,segment) IN
+   (('legacy','old_positive','m0'),('best_dynamic','best_fixed','all'))
+ORDER BY segment DESC;
+/************************/
+
+ first_method | second_method | segment | users | changed_order |  delta   |  lower95  | upper95  
+--------------+---------------+---------+-------+---------------+----------+-----------+----------
+ legacy       | old_positive  | m0      |    52 |             0 | 0.000000 |  0.000000 | 0.000000
+ best_dynamic | best_fixed    | all     |   140 |            77 | 0.000554 | -0.004757 | 0.005399
+(2 rows)
+
+/******** QUERY *********/
+SELECT task,chosen_a,chosen_l,CASE WHEN task='cf' THEN chosen_b END AS chosen_b,
+       adopt FROM lab.decision ORDER BY task;
+/************************/
+
+ task | chosen_a | chosen_l | chosen_b | adopt 
+------+----------+----------+----------+-------
+ cf   |       10 |     0.75 |       20 | f
+ plot |       32 |      0.5 |          | f
+(2 rows)
+
+/******** QUERY *********/
+CREATE OR REPLACE FUNCTION lab.neighbors(seed int)
+RETURNS TABLE(cos_ids int[],euclid_ids int[],pair_count bigint,max_error float8,tie10 boolean)
+LANGUAGE sql STABLE AS $$
+ WITH d AS MATERIALIZED (
+   SELECT v.mid,q.vec <=> v.vec AS dc,q.vec <-> v.vec AS de
+   FROM p2.embedding q CROSS JOIN p2.embedding v WHERE q.mid=seed AND v.mid<>q.mid
+ ), c AS (SELECT * FROM d ORDER BY dc,mid LIMIT 11),
+    e AS (SELECT * FROM d ORDER BY de,mid LIMIT 10)
+ SELECT (SELECT (array_agg(mid ORDER BY dc,mid))[1:10] FROM c),
+        (SELECT array_agg(mid ORDER BY de,mid) FROM e),count(*),max(abs(dc-0.5*de*de)),
+        (SELECT (array_agg(dc ORDER BY dc,mid))[10]=(array_agg(dc ORDER BY dc,mid))[11] FROM c)
+ FROM d
+$$;
+/************************/
+
+CREATE FUNCTION
+/******** QUERY *********/
+SELECT * FROM lab.neighbors(6208);
+/************************/
+
+                       cos_ids                       |                     euclid_ids                      | pair_count |       max_error        | tie10 
+-----------------------------------------------------+-----------------------------------------------------+------------+------------------------+-------
+ {1204,9696,9051,9763,9879,10122,173,8768,9957,9154} | {1204,9696,9051,9763,9879,10122,173,8768,9957,9154} |       9405 | 2.3030352347408467e-07 | f
+(1 row)
+
+/******** QUERY *********/
+CREATE TABLE IF NOT EXISTS lab.neighbor_check(
+ seed int PRIMARY KEY,cos_ids int[],euclid_ids int[],pair_count bigint,max_error float8,tie10 boolean
+);
+/************************/
+
+CREATE TABLE
+/******** QUERY *********/
+CREATE OR REPLACE PROCEDURE lab.check_range(first_id int,last_id int)
+LANGUAGE plpgsql SET jit=off AS $$
+DECLARE first_mid int;
+BEGIN
+ FOR first_mid IN first_id..last_id BY 500 LOOP
+  INSERT INTO lab.neighbor_check
+  SELECT v.mid,n.* FROM p2.embedding v CROSS JOIN LATERAL lab.neighbors(v.mid) n
+  WHERE v.mid BETWEEN first_mid AND least(last_id,first_mid+499)
+    AND NOT EXISTS(SELECT FROM lab.neighbor_check t WHERE t.seed=v.mid);
+  RAISE NOTICE 'Through mid %',least(last_id,first_mid+499);
+ END LOOP;
+END $$;
+/************************/
+
+CREATE PROCEDURE
+/******** QUERY *********/
+CREATE OR REPLACE VIEW lab.distance_summary AS
+SELECT count(*) AS queries,sum(pair_count) AS directed_pairs,
+       count(*) FILTER(WHERE cos_ids=euclid_ids) AS same_order,
+       count(*) FILTER(WHERE cos_ids @> euclid_ids AND euclid_ids @> cos_ids) AS same_set,
+       sum((SELECT count(*) FROM generate_series(1,10) k WHERE cos_ids[k]=euclid_ids[k])) AS same_slots,
+       max(max_error) AS max_residual,count(*) FILTER(WHERE tie10) AS ties_10_11,
+       (SELECT max(abs(vector_norm(vec)-1)) FROM p2.embedding) AS max_norm_error
+FROM lab.neighbor_check;
+/************************/
+
+CREATE VIEW
+/******** QUERY *********/
+SELECT method,a AS beta,l AS gamma,validation,ndcg,hit_users,known_low
+FROM lab.methods WHERE task='plot' AND method IN ('CC','QQ','EC','CE','EE','best_CC','best_EE')
+ORDER BY method;
+/************************/
+
+ method  | beta | gamma |      validation      |        ndcg         | hit_users | known_low 
+---------+------+-------+----------------------+---------------------+-----------+-----------
+ CC      |   12 |   0.5 | 0.053071130422450104 | 0.11148745530628591 |        36 |         8
+ CE      |   12 |   0.5 |  0.05445458634233927 | 0.11026986338649047 |        36 |         8
+ EC      |   12 |   0.5 |  0.05093158911115483 | 0.10729704001179748 |        34 |         8
+ EE      |   12 |   0.5 |   0.0529283511916796 |  0.1085399474292582 |        35 |         8
+ QQ      |   12 |   0.5 | 0.053071130422450104 | 0.11148745530628591 |        36 |         8
+ best_CC |   32 |   0.5 |  0.05995506438782954 | 0.10461609833156472 |        33 |         8
+ best_EE |   32 |   0.5 |  0.05896178672594506 | 0.10770030990447495 |        35 |         8
+(7 rows)
+
+/******** QUERY *********/
+SELECT first_method,second_method,users,delta,lower95,upper95,changed_order,changed_set,improved,tied,worse
+FROM lab.effects WHERE task='plot' AND second_method IN ('CC','best_CC') ORDER BY first_method;
+/************************/
+
+ first_method | second_method | users |         delta          |        lower95        |         upper95         | changed_order | changed_set | improved | tied | worse 
+--------------+---------------+-------+------------------------+-----------------------+-------------------------+---------------+-------------+----------+------+-------
+ CE           | CC            |    96 | -0.0012175919197954558 | -0.004081496450638828 |   0.0004556899180842153 |            79 |          27 |        3 |   88 |     5
+ EC           | CC            |    96 |   -0.00419041529448845 | -0.009040614974307835 |  -0.0003791881805886574 |            87 |          36 |        7 |   80 |     9
+ EE           | CC            |    96 |  -0.002947507877027684 | -0.006629358980471286 | -0.00015787498471766362 |            91 |          47 |        7 |   79 |    10
+ QQ           | CC            |    96 |                      0 |                     0 |                       0 |             0 |           0 |        0 |   96 |     0
+ best_EE      | best_CC       |    96 |   0.003084211572910226 | -0.002101210402495332 |    0.008141191711780207 |            71 |          38 |        8 |   83 |     5
+(5 rows)
+
+/******** QUERY *********/
+SELECT p.signal,p.a AS beta,t.pos,t.mid,d.title,t.support-t.weight*t.aversion AS score,j.stars
+FROM lab.top10 t JOIN lab.param p USING(pid) JOIN p2.display d USING(mid)
+LEFT JOIN lab.judgment j ON j.task=p.task AND (j.win,j.uid,j.mid)=(t.win,t.uid,t.mid)
+WHERE t.uid=491 AND t.win=2015 AND p.task='plot' AND p.a=12 AND p.l=0.5 AND t.mid IN (1033,8642)
+ORDER BY p.signal,t.pos;
+/************************/
+
+ signal | beta | pos | mid  |           title            |        score        | stars 
+--------+------+-----+------+----------------------------+---------------------+-------
+ CC     |   12 |   1 | 1033 | Ice Age: Continental Drift |  0.5537140784523978 |      
+ CC     |   12 |   2 | 8642 | The Croods                 |  0.5436781653610675 |      
+ CE     |   12 |   1 | 1033 | Ice Age: Continental Drift | 0.06477379328307878 |      
+ CE     |   12 |   2 | 8642 | The Croods                 | 0.05497529788793305 |      
+ EC     |   12 |   1 | 8642 | The Croods                 |  0.5387110782719507 |      
+ EC     |   12 |   2 | 1033 | Ice Age: Continental Drift |  0.5371606151174988 |      
+ EE     |   12 |   1 | 8642 | The Croods                 | 0.05046638428674185 |      
+ EE     |   12 |   2 | 1033 | Ice Age: Continental Drift | 0.04937581093165339 |      
+ QQ     |   12 |   1 | 1033 | Ice Age: Continental Drift |   0.553714115187128 |      
+ QQ     |   12 |   2 | 8642 | The Croods                 |  0.5436782498793546 |      
+(10 rows)
+
+/******** QUERY *********/
+WITH raw AS MATERIALIZED (
+ SELECT b.mid AS candidate,h.mid AS anchor,1-(b.vec <=> x.vec) AS c,1-(b.vec <-> x.vec) AS e
+ FROM lab.history h JOIN p2.embedding x ON x.mid=h.mid
+ CROSS JOIN p2.embedding b
+ WHERE h.task='plot' AND h.win=2015 AND h.uid=491 AND h.stars>=4 AND b.mid IN (1033,8642)
+), normalized AS (
+ SELECT *,exp(beta*(c-1))/sum(exp(beta*(c-1))) OVER w AS w_c,
+          exp(beta*(e-1))/sum(exp(beta*(e-1))) OVER w AS w_e
+ FROM raw CROSS JOIN (VALUES (0),(12),(32)) z(beta)
+ WINDOW w AS (PARTITION BY candidate,beta)
+)
+SELECT beta,candidate,anchor,w_c,w_e FROM normalized WHERE anchor=1243 ORDER BY beta,candidate;
+/************************/
+
+ beta | candidate | anchor |        w_c         |        w_e         
+------+-----------+--------+--------------------+--------------------
+    0 |      1033 |   1243 |               0.04 |               0.04
+    0 |      8642 |   1243 |               0.04 |               0.04
+   12 |      1033 |   1243 | 0.8369529732374831 | 0.7976619779786258
+   12 |      8642 |   1243 | 0.6834338649791745 | 0.6773144691833856
+   32 |      1033 |   1243 | 0.9998298595044065 | 0.9997437859691912
+   32 |      8642 |   1243 |  0.996843337853311 | 0.9974323750609904
+(6 rows)
+
+/******** QUERY *********/
+SELECT * FROM p2.similar(10305);
+/************************/
+
+  mid  |                 title                 |     similarity      | method 
+-------+---------------------------------------+---------------------+--------
+  7168 | 哪吒闹海                              |  0.6219639487352493 | plot
+ 10308 | 封神第二部：战火西岐                  |  0.5810978066266983 | plot
+  9869 | 钟馗伏魔：雪妖魔灵                    |  0.5379177562145441 | plot
+  8926 | Warcraft                              |  0.5271450281143338 | plot
+  8757 | The Mummy: Tomb of the Dragon Emperor |  0.5187930133116827 | plot
+  9549 | 剑雨                                  |  0.5152279716458391 | plot
+ 10310 | 罗小黑战记2                           |    0.51361685828962 | plot
+  1430 | 千と千尋の神隠し                      | 0.49556905084025604 | plot
+  9074 | Cheonuch-i                            | 0.48859045113495947 | plot
+  6193 | 47 Ronin                              |  0.4826776107934019 | plot
+(10 rows)
+
+/******** QUERY *********/
+SELECT stage,object_name,to_regclass(object_name) IS NOT NULL AS done
+FROM (VALUES
+ (0,'E0 导入','lab.import_history'),(4,'E4 临界点','lab.crossing'),
+ (5,'E5 用户切分','lab.cohort'),(6,'E5 验证与选参','lab.grid'),
+ (7,'E5 重抽检查（选做）','lab.stability'),(8,'E6 复核榜单','lab.review'),
+ (9,'E6 配对比较','lab.decision'),(10,'E7 近邻函数已安装','lab.distance_summary'),
+ (11,'E8 留位','lab.mix_effect'),(12,'E8 系列过滤','lab.series_effect'),
+ (13,'E9 索引','lab.index_summary'),(14,'E10 问答','lab.answers'),
+ (15,'E11 检查表已建立','lab.movie_check'),(16,'E12 来源核查','lab.source_check'),
+ (17,'E12 原始重选','lab.funnel')
+) v(idx,stage,object_name) ORDER BY idx;
+/************************/
+
+        stage        |     object_name      | done 
+---------------------+----------------------+------
+ E0 导入             | lab.import_history   | t
+ E4 临界点           | lab.crossing         | t
+ E5 用户切分         | lab.cohort           | t
+ E5 验证与选参       | lab.grid             | t
+ E5 重抽检查（选做） | lab.stability        | t
+ E6 复核榜单         | lab.review           | t
+ E6 配对比较         | lab.decision         | t
+ E7 近邻函数已安装   | lab.distance_summary | t
+ E8 留位             | lab.mix_effect       | t
+ E8 系列过滤         | lab.series_effect    | t
+ E9 索引             | lab.index_summary    | t
+ E10 问答            | lab.answers          | t
+ E11 检查表已建立    | lab.movie_check      | f
+ E12 来源核查        | lab.source_check     | t
+ E12 原始重选        | lab.funnel           | t
+(15 rows)
+

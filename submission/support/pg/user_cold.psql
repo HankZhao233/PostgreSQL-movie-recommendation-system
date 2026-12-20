@@ -1,0 +1,193 @@
+\set ON_ERROR_STOP on
+-- Run from support with pg/open.cmd, then \i pg/user_cold.psql
+-- Only lab.split and lab.catalog are needed. The experiment uses temporary tables.
+SELECT to_regclass('lab.split') IS NULL AS need_split \gset
+\if :need_split
+  \ir 05_split.sql
+\endif
+BEGIN;
+SET LOCAL search_path=pg_temp,lab,p2,public;
+SET LOCAL jit=off;
+SET LOCAL work_mem='64MB';
+-- Full-data service examples. These never enter the retrospective test.
+CREATE TEMP TABLE demo AS
+SELECT u.uid,q.* FROM (VALUES(-2),(-3),(-5)) u(uid)
+CROSS JOIN LATERAL p2.recommend(u.uid) q;
+SELECT uid,pos,title,route,likes,score FROM demo WHERE pos=1 OR pos=5 ORDER BY uid,pos;
+\copy (SELECT * FROM demo ORDER BY uid,pos) TO 'out/user-cold-demo.csv' CSV HEADER
+
+-- Fixed 2015 catalog. Aggregate only earlier ratings of those films.
+CREATE TEMP TABLE films15 AS
+WITH f AS (
+ SELECT c.mid,c.likes,count(*)::int AS votes
+ FROM catalog c JOIN events e ON e.mid=c.mid AND e.rating_year<2015
+ WHERE c.win=2015 AND c.task='cf' GROUP BY c.mid,c.likes
+)
+SELECT *,sum(likes) OVER()::float8 /sum(votes) OVER() AS base FROM f;
+CREATE UNIQUE INDEX ON films15(mid);
+CREATE TEMP TABLE fresh AS
+SELECT uid,mid,stars,ts,prior,
+ row_number() OVER u AS rn, lead(ts) OVER u AS next_ts
+FROM split WHERE win=2015 AND task='cf'
+WINDOW u AS (PARTITION BY uid ORDER BY ts,mid);
+CREATE UNIQUE INDEX ON fresh(uid,mid);
+-- Zero prior interactions. All first arrivals, no min history or prior positive filter.
+CREATE TEMP TABLE zero_rank AS
+WITH scores AS (
+ SELECT f.*,a.method,a.pts
+ FROM films15 f CROSS JOIN LATERAL (VALUES
+  ('likes',likes::float8), ('rate',likes::float8/votes),
+  ('smooth',(likes+20*base)/(votes+20))) a(method,pts)
+), ranks AS (
+ SELECT *,row_number() OVER(PARTITION BY method ORDER BY pts DESC,likes DESC,mid) AS pos FROM scores
+)
+SELECT * FROM ranks WHERE pos<=10;
+\copy (SELECT method,pos,mid,title,likes,votes,base,pts FROM zero_rank JOIN p2.display USING(mid) ORDER BY method,pos) TO 'out/user-cold-start.csv' CSV HEADER
+
+-- Same users and same suffix at each k. Do not split a timestamp batch.
+CREATE TEMP TABLE steps(k int PRIMARY KEY);
+-- 9999 denotes the full prefix, not a literal number of ratings.
+INSERT INTO steps VALUES(0),(1),(3),(5),(10),(20),(9999);
+CREATE TEMP TABLE eligible AS
+SELECT uid,count(*) FILTER(WHERE prior) AS n_prior,
+ bool_or(prior AND rn IN (1,3,5,10,20) AND ts=next_ts) AS tied,
+ bool_or(NOT prior AND stars>=4) AS target,
+ min(ts)/86400=max(ts)/86400 AS same_day
+FROM fresh GROUP BY uid;
+SELECT count(*) AS newcomers,count(*) FILTER(WHERE n_prior>=20) AS enough,
+ count(*) FILTER(WHERE n_prior>=20 AND NOT tied) AS no_ties,
+ count(*) FILTER(WHERE n_prior>=20 AND NOT tied AND target) AS included FROM eligible;
+-- Generate rankings before using any suffix relevance labels.
+CREATE TEMP TABLE subjects AS
+SELECT uid,same_day FROM eligible WHERE n_prior>=20 AND NOT tied;
+CREATE TEMP TABLE shown AS
+SELECT f.uid,f.mid,f.stars,f.rn FROM fresh f JOIN subjects USING(uid) WHERE prior;
+CREATE TEMP TABLE size_k AS
+SELECT u.uid,k,count(*) FILTER(WHERE stars>=4)::int AS p,
+ count(*) FILTER(WHERE stars<=2)::int AS n
+FROM subjects u CROSS JOIN steps LEFT JOIN shown h ON h.uid=u.uid AND h.rn<=k
+GROUP BY u.uid,k;
+CREATE TEMP TABLE liked AS
+SELECT e.uid,e.mid FROM events e JOIN films15 USING(mid) WHERE rating_year<2015 AND stars>=4;
+ANALYZE liked;
+CREATE TEMP TABLE sim AS
+WITH joint AS (
+ SELECT x.mid AS j,y.mid AS i,count(*)::float8 AS n
+ FROM liked x JOIN liked y ON x.uid=y.uid AND x.mid<>y.mid
+ WHERE x.mid IN (SELECT mid FROM shown WHERE stars>=4 OR stars<=2)
+ GROUP BY x.mid,y.mid
+)
+SELECT j,i,n/sqrt((a.likes+10.)::float8*(b.likes+10.)) AS s
+FROM joint JOIN films15 a ON a.mid=j JOIN films15 b ON b.mid=i;
+ANALYZE sim;
+CREATE TEMP TABLE parts AS
+SELECT uid,k,i AS mid,sum(s) FILTER (WHERE stars>=4) AS pos,
+ sum(s) FILTER (WHERE stars<=2) AS neg
+FROM shown JOIN sim ON j=mid JOIN steps ON rn<=k
+WHERE stars>=4 OR stars<=2 GROUP BY uid,k,i;
+ANALYZE parts;
+CREATE TEMP TABLE candidate AS
+SELECT z.uid,z.k,m.mid,m.likes,
+ round((coalesce(a.pos/nullif(z.p,0),0)-0.5*coalesce(a.neg,0)/(z.n+5))::numeric,9) AS cf
+FROM size_k z CROSS JOIN films15 m
+LEFT JOIN parts a ON (a.uid,a.k,a.mid)=(z.uid,z.k,m.mid)
+WHERE NOT EXISTS(SELECT FROM shown h WHERE h.uid=z.uid AND h.rn<=z.k AND h.mid=m.mid);
+CREATE INDEX ON candidate(uid,k,cf DESC,likes DESC,mid);
+CREATE INDEX ON candidate(uid,k,likes DESC,mid);
+ANALYZE candidate;
+-- Diagnostic: hold all seen IDs constant while only varying the visible rating signs.
+-- This uses the whole early watchlist and cannot be used at registration.
+CREATE TEMP TABLE fixed AS
+SELECT c.* FROM candidate c WHERE NOT EXISTS (SELECT FROM shown h WHERE h.uid=c.uid AND h.mid=c.mid);
+CREATE INDEX ON fixed(uid,k,cf DESC,likes DESC,mid);
+ANALYZE fixed;
+CREATE TEMP TABLE diagnostic AS
+SELECT uid,k,x.mid,row_number() OVER
+ (PARTITION BY uid,k ORDER BY x.cf DESC,x.likes DESC,x.mid) AS pos
+FROM size_k z CROSS JOIN LATERAL (
+ SELECT c.mid,c.cf,c.likes FROM fixed c WHERE (c.uid,c.k)=(z.uid,z.k)
+ ORDER BY cf DESC,likes DESC,mid LIMIT 10) x;
+CREATE TEMP TABLE top_k AS
+SELECT uid,k,'cf'::text AS method,x.mid,row_number() OVER
+ (PARTITION BY uid,k ORDER BY x.cf DESC,x.likes DESC,x.mid) AS pos
+FROM size_k z CROSS JOIN LATERAL (
+ SELECT c.mid,c.cf,c.likes FROM candidate c WHERE (c.uid,c.k)=(z.uid,z.k)
+ ORDER BY cf DESC,likes DESC,mid LIMIT 10) x
+UNION ALL
+SELECT uid,k,'pop',x.mid,row_number() OVER
+ (PARTITION BY uid,k ORDER BY x.likes DESC,x.mid)
+FROM size_k z CROSS JOIN LATERAL (
+ SELECT c.mid,c.likes FROM candidate c WHERE (c.uid,c.k)=(z.uid,z.k)
+ ORDER BY likes DESC,mid LIMIT 10) x;
+DO $$
+BEGIN
+ IF (SELECT max(rn) FROM shown)>=9999 OR EXISTS(SELECT FROM diagnostic JOIN shown USING(uid,mid)) OR (SELECT count(*) FROM films15)<>3184 OR
+ EXISTS(SELECT FROM fresh JOIN events USING(uid) WHERE rating_year<2015) OR
+ EXISTS(SELECT FROM top_k t JOIN shown h USING(uid,mid) WHERE h.rn<=t.k) OR
+ EXISTS(SELECT FROM top_k GROUP BY uid,k,method HAVING count(*)<>10 OR count(DISTINCT mid)<>10) OR
+ (SELECT count(*) FROM top_k)<>140*(SELECT count(*) FROM subjects) OR
+ EXISTS(SELECT FROM top_k a JOIN top_k b USING(uid,k,pos) WHERE a.k=0 AND a.mid<>b.mid) OR
+ EXISTS(SELECT FROM zero_rank a JOIN top_k b USING(pos) WHERE a.method='likes' AND b.k=0 AND a.mid<>b.mid)
+ THEN RAISE EXCEPTION 'User cold-start audit failed'; END IF;
+END $$;
+
+-- Stage 1: the entire period is unseen. Stage 2: a common held-out suffix for k=0..20.
+CREATE TEMP TABLE scored AS
+WITH target AS (
+ SELECT uid,'start' AS stage,mid,stars FROM fresh
+ UNION ALL SELECT uid,'steps',mid,stars FROM fresh JOIN subjects USING(uid) WHERE NOT prior
+), counts AS (
+ SELECT stage,uid,count(*) FILTER(WHERE stars>=4) AS r FROM target GROUP BY stage,uid
+), users AS (
+ SELECT *, (SELECT sum(ln(2.)/ln(1.+j)) FROM generate_series(1,least(10,r)) j) AS ideal
+ FROM counts WHERE r>0
+), rec AS (
+ SELECT 'start' AS stage,u.uid,0 AS k,a.method,a.pos,a.mid FROM users u CROSS JOIN zero_rank a WHERE u.stage='start'
+ UNION ALL SELECT 'steps',uid,k,method,pos,mid FROM top_k
+ UNION ALL SELECT 'steps',uid,k,'fixed',pos,mid FROM diagnostic
+)
+SELECT stage,uid,k,method,r,
+ coalesce(sum(ln(2.)/ln(1.+pos)) FILTER(WHERE stars>=4),0)/ideal AS ndcg,
+ count(*) FILTER(WHERE stars>=4) AS hits,count(*) FILTER(WHERE stars<=2) AS low
+FROM rec JOIN users USING(stage,uid) LEFT JOIN target USING(stage,uid,mid)
+GROUP BY stage,uid,k,method,r,ideal;
+CREATE TEMP TABLE overview AS
+SELECT stage,k,method,count(*) AS people,round(avg(ndcg),6) AS ndcg,
+ count(*) FILTER(WHERE hits>0) AS hit_users,sum(low) AS low
+FROM scored GROUP BY stage,k,method;
+TABLE overview;
+\copy (SELECT * FROM overview ORDER BY stage,k,method) TO 'out/user-cold-results.csv' CSV HEADER
+\copy (SELECT * FROM scored ORDER BY stage,k,uid,method) TO 'out/user-cold-scores.csv' CSV HEADER
+\copy (SELECT * FROM top_k ORDER BY uid,k,method,pos) TO 'out/user-cold-lists.csv' CSV HEADER
+CREATE TEMP TABLE paired AS
+SELECT a.stage,a.k,a.uid,a.method,(a.ndcg-b.ndcg)::float8 AS delta,
+ row_number() OVER(PARTITION BY a.stage,a.k,a.method ORDER BY a.uid) AS id
+FROM scored a JOIN scored b USING(stage,k,uid)
+WHERE (a.stage='steps' AND a.method='cf' AND b.method='pop')
+ OR (a.stage='start' AND a.method IN ('rate','smooth') AND b.method='likes');
+\copy (SELECT uid,n_prior,same_day,tied,target FROM eligible ORDER BY uid) TO 'out/user-cold-eligibility.csv' CSV HEADER
+\copy (SELECT uid,k,p,n FROM size_k ORDER BY uid,k) TO 'out/user-cold-feedback.csv' CSV HEADER
+SELECT k,CASE WHEN p>0 THEN 'positive' WHEN n>0 THEN 'negative only' ELSE 'neutral' END AS feedback,
+ count(*),round(avg(delta)::numeric,5) AS diff FROM paired JOIN size_k USING(uid,k)
+WHERE stage='steps' GROUP BY 1,2 ORDER BY 1,2;
+-- Identical sampled user IDs for both methods and all k within each stage.
+CREATE TEMP TABLE draws AS
+WITH sizes AS (SELECT stage,max(id) AS n FROM paired GROUP BY stage)
+SELECT stage,t,1+((hashtextextended(stage||':'||t||':'||j,20261219) & 2147483647)%n) AS id
+FROM sizes CROSS JOIN generate_series(1,5000) t CROSS JOIN LATERAL generate_series(1,n) j;
+ANALYZE draws;
+CREATE TEMP TABLE differences AS
+WITH means AS (
+ SELECT stage,k,method,t,avg(delta) AS d FROM draws JOIN paired USING(stage,id) GROUP BY stage,k,method,t
+), ci AS (
+ SELECT stage,k,method,percentile_cont(0.025) WITHIN GROUP(ORDER BY d) AS lo,
+ percentile_cont(0.975) WITHIN GROUP(ORDER BY d) AS hi FROM means GROUP BY stage,k,method
+)
+SELECT stage,k,method,round(avg(delta)::numeric,6) AS diff,round(lo::numeric,6) AS lo,round(hi::numeric,6) AS hi,
+ count(*) FILTER(WHERE delta>0) AS better,count(*) FILTER(WHERE delta=0) AS equal,
+ count(*) FILTER(WHERE delta<0) AS worse
+FROM paired JOIN ci USING(stage,k,method) GROUP BY stage,k,method,lo,hi;
+SELECT * FROM differences ORDER BY stage,k,method;
+\copy (SELECT * FROM differences ORDER BY stage,k,method) TO 'out/user-cold-diff.csv' CSV HEADER
+ROLLBACK;
+

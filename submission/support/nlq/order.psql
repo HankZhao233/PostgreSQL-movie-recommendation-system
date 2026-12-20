@@ -1,0 +1,27 @@
+\set ON_ERROR_STOP on
+\encoding UTF8
+\ir engine.sql
+CREATE TEMP TABLE challenge(arch text,stage text,id int,q text,target text,slots jsonb,expected jsonb,pred text,prob float8,delta float8,retained int);
+\copy challenge FROM 'nlq/order-scores.csv' CSV
+INSERT INTO challenge
+ SELECT 'rule',name,id,q,target,slots,expected,op,NULL,NULL,NULL
+ FROM challenge CROSS JOIN LATERAL (VALUES ('cue',qa4.cue(q)),('scope',qa4.scoped(q))) r(name,op)
+ WHERE arch='pos' AND stage='frozen';
+CREATE TEMP TABLE trial AS
+ SELECT arch,stage,id,(id+1)/2 AS pair,q,target,pred,prob,delta,retained,
+   x=slots AS fields_match,coalesce(ans=expected,false) AS ok,stmt,ans
+ FROM challenge CROSS JOIN LATERAL (SELECT qa4.fields(q) AS x) v
+ CROSS JOIN LATERAL qa4.execute_plan(pred,x);
+CREATE TEMP VIEW summary AS
+ SELECT arch,stage,sum(hits) AS hits,count(*) FILTER(WHERE hits=2) AS both_ok,
+ sum(hits) FILTER(WHERE (pair-1)%6<3) AS yes_first,sum(hits) FILTER(WHERE (pair-1)%6>=3) AS no_first,
+ sum(first_match) AS chose_first,
+ max(delta) AS max_difference,max(retained) AS old_test_intent_hits,bool_and(good) AS fields_match
+ FROM (SELECT arch,stage,pair,count(*) FILTER(WHERE ok) AS hits,max(delta) AS delta,
+ count(*) FILTER(WHERE substring(q FROM '按(年份|类型|国家)') =
+    CASE pred WHEN 'year' THEN '年份' WHEN 'genre' THEN '类型' WHEN 'country' THEN '国家' END) AS first_match,
+ max(retained) AS retained,bool_and(fields_match) AS good FROM trial GROUP BY arch,stage,pair) s
+ GROUP BY arch,stage ORDER BY arch,stage;
+\copy (SELECT * FROM trial ORDER BY arch,stage,id) TO 'out/qa4-order-rows.csv' CSV HEADER
+\copy (SELECT * FROM summary) TO 'out/qa4-order.csv' CSV HEADER
+TABLE summary;

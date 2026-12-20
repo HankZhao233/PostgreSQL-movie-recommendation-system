@@ -3,3 +3,11 @@ This is a PostgreSQL-based movie recommendation project with three core features
 
 
 The reason why I choose MIT licence is that this is cool
+
+## Project 2 submission
+
+[Read the report (PDF)](submission/report.pdf) · [Reproduce the experiments](submission/README.md) · [Browse the SQL schema](submission/support/sql/schema.sql) · [Model guide](submission/support/nlq/README.md)
+
+The complete coursework submission is in [submission/](submission/). Install Git LFS before cloning to retrieve the original 141 MB movie vectors. If you already cloned the repository, run `git lfs pull` from the repository root.
+
+The bundled MovieLens dataset retains its [original terms](submission/support/study/MovieLens-README.txt). Third-party data and models remain subject to their respective terms.

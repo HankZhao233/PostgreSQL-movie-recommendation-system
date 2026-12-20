@@ -1,0 +1,13 @@
+-- 必须先产生 lab.grid。这里不重新挑参数。
+\set ON_ERROR_STOP on
+SELECT to_regclass('lab.review') IS NULL AS need_review \gset
+\if :need_review
+  \ir 06_review.sql
+\endif
+SELECT to_regclass('lab.decision') IS NULL AS need_comparison \gset
+\if :need_comparison
+  \ir 06_compare.sql
+\else
+  TABLE lab.decision;
+\endif
+\ir 06_export.psql

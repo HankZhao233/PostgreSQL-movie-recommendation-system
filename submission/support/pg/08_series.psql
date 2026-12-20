@@ -1,0 +1,109 @@
+-- 可选。需要先完成 E6。以已看过的全部老片定义用户见过的系列。
+\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL work_mem='96MB';
+-- 本快照有三条剧情字段断行，直接用 24 列 COPY 会在中途报错。
+-- 只取每条记录开头的第 2、6 列。识别 CSV 引号与双写引号，忽略剧情续行。
+CREATE TEMP TABLE raw_lines(line text) ON COMMIT DROP;
+\copy raw_lines FROM 'C:/Users/Public/Documents/FilmDB-SQL-sources/movies_metadata.csv' WITH (FORMAT csv, QUOTE E'\x01', DELIMITER E'\x02', HEADER true)
+CREATE TEMP TABLE raw_tags ON COMMIT DROP AS
+ SELECT m[1] AS collection,m[2] AS id
+ FROM raw_lines CROSS JOIN LATERAL regexp_matches(line,
+   '^(?:False|True),("(?:[^"]|"")*"|[^,]*),[0-9]*,(?:"(?:[^"]|"")*"|[^,]*),(?:"(?:[^"]|"")*"|[^,]*),([0-9]+),') m
+ WHERE line LIKE 'False,%' OR line LIKE 'True,%';
+DO $$
+BEGIN
+ IF (SELECT count(*) FROM raw_tags)<>45463 THEN
+   RAISE EXCEPTION 'Expected 45463 valid TMDB id rows in this snapshot';
+ END IF;
+END $$;
+CREATE TEMP TABLE tags ON COMMIT DROP AS
+WITH parsed AS (
+ SELECT id::int AS tmdb,substring(collection FROM $$'id'\s*:\s*([0-9]+)$$)::int AS series
+ FROM raw_tags WHERE id~'^[0-9]+$'
+)
+SELECT m.mid,max(p.series) AS series FROM parsed p JOIN lab.mapping m USING(tmdb)
+GROUP BY m.mid HAVING count(DISTINCT coalesce(p.series,-1))=1;
+CREATE UNIQUE INDEX ON tags(mid);
+ANALYZE tags;
+CREATE TEMP TABLE blocks ON COMMIT DROP AS
+ SELECT DISTINCT h.win,h.uid,t.series,bool_or(h.stars>=4) AS liked
+ FROM lab.history h JOIN lab.catalog c USING(win,task,mid) JOIN tags t USING(mid)
+ WHERE h.task='plot' AND h.win IN (2011,2015) AND NOT c.is_new AND t.series IS NOT NULL
+ GROUP BY h.win,h.uid,t.series;
+CREATE TEMP TABLE pool ON COMMIT DROP AS
+ SELECT c.win,u.uid,c.mid,b.series IS NOT NULL AS related,coalesce(b.liked,false) AS liked_series
+ FROM lab.catalog c JOIN lab.cohort u USING(win,task)
+ LEFT JOIN tags t USING(mid) LEFT JOIN blocks b ON (b.win,b.uid,b.series)=(c.win,u.uid,t.series)
+ WHERE c.task='plot' AND c.win IN (2011,2015) AND c.is_new
+   AND NOT EXISTS(SELECT FROM lab.history h WHERE h.task='plot' AND (h.win,h.uid,h.mid)=(c.win,u.uid,c.mid));
+ANALYZE pool;
+CREATE TEMP TABLE ideal_targets ON COMMIT DROP AS
+ SELECT k.win,k.uid,filter_series,
+   (SELECT sum(ln(2::float8)/ln(1.0+i::float8)) FROM generate_series(1,least(10,k.n)) i) AS idcg
+ FROM (
+   SELECT j.win,j.uid,f.filter_series,count(*) AS n
+   FROM lab.judgment j JOIN pool p USING(win,uid,mid) CROSS JOIN (VALUES (true),(false)) f(filter_series)
+   WHERE j.task='plot' AND j.stars>=4 AND NOT (f.filter_series AND p.related)
+   GROUP BY j.win,j.uid,f.filter_series
+ ) k;
+-- 候选层过滤，重新排名并重新计算理想前十。保留 filtered 与原始榜单用于逐人比较。
+CREATE TABLE lab.series_user AS
+WITH sim AS MATERIALIZED (
+ SELECT p.win,p.uid,p.mid,h.stars>=4 AS pos,1-(v.vec <=> a.vec) AS s
+ FROM pool p JOIN lab.history h USING(win,uid)
+ JOIN p2.embedding v ON v.mid=p.mid JOIN p2.embedding a ON a.mid=h.mid
+ WHERE h.task='plot' AND (h.stars>=4 OR h.stars<=2)
+), parts AS (
+ SELECT win,uid,mid,pos,avg(s) AS simple,max(s) AS best,
+        sum(s*exp(12*(s-1)))/sum(exp(12*(s-1))) AS weighted
+ FROM sim GROUP BY win,uid,mid,pos
+), scores AS (
+ SELECT win,uid,mid,sum(CASE WHEN pos THEN simple ELSE -0.5*simple END) AS simple,
+        sum(CASE WHEN pos THEN best ELSE -0.5*best END) AS best,
+        sum(CASE WHEN pos THEN weighted ELSE -0.5*weighted END) AS weighted
+ FROM parts GROUP BY win,uid,mid
+), ranked AS (
+ SELECT win,uid,mid,m.method,i.filter_series,p.related,i.idcg,
+  row_number() OVER(PARTITION BY win,uid,m.method,i.filter_series ORDER BY round(m.score::numeric,9) DESC,mid) AS pos
+ FROM scores s JOIN pool p USING(win,uid,mid) JOIN ideal_targets i USING(win,uid)
+ CROSS JOIN LATERAL (VALUES ('mean',s.simple),('max',s.best),('weighted',s.weighted),
+                  ('series_first',s.simple+4*p.liked_series::int)) m(method,score)
+ WHERE NOT(i.filter_series AND (p.related OR m.method='series_first'))
+)
+SELECT win,uid,method,filter_series,array_agg(mid ORDER BY pos) AS slate,
+  sum(CASE WHEN j.stars>=4 THEN ln(2::float8)/ln(1+pos::float8)/r.idcg ELSE 0 END) AS ndcg,
+  count(*) FILTER(WHERE j.stars>=4) AS hits,count(*) FILTER(WHERE j.stars>=4 AND related) AS series_hits
+FROM ranked r LEFT JOIN (SELECT * FROM lab.judgment WHERE task='plot') j USING(win,uid,mid)
+WHERE pos<=10 GROUP BY win,uid,method,filter_series;
+ALTER TABLE lab.series_user ADD PRIMARY KEY(win,uid,method,filter_series);
+DO $$
+BEGIN
+ IF EXISTS(SELECT FROM lab.series_user WHERE cardinality(slate)<>10) OR EXISTS (
+   SELECT FROM lab.series_user a JOIN lab.control c ON c.task='plot'
+        AND c.method=CASE WHEN a.method='mean' THEN 'mean' ELSE 'legacy' END
+   JOIN lab.review r ON r.pid=c.pid AND r.uid=a.uid
+   WHERE a.win=2015 AND NOT a.filter_series AND a.method IN ('mean','weighted')
+     AND (a.slate<>r.slate OR abs(a.ndcg-r.ndcg)>1e-10))
+ THEN RAISE EXCEPTION 'Series check did not reproduce the original rankings'; END IF;
+END $$;
+CREATE TABLE lab.series_effect AS
+WITH paired AS (
+ SELECT a.win,a.uid,a.filter_series,a.ndcg-b.ndcg AS delta
+ FROM lab.series_user a JOIN lab.series_user b USING(win,uid,filter_series)
+ WHERE a.method='weighted' AND b.method='mean'
+), retained AS (
+ SELECT * FROM paired a WHERE EXISTS(SELECT FROM paired b WHERE b.win=a.win AND b.uid=a.uid AND b.filter_series)
+)
+SELECT win,filter_series,count(*) AS users,avg(delta) AS delta,
+       lab.paired_ci(array_agg(delta ORDER BY uid)) AS ci
+FROM retained GROUP BY win,filter_series;
+SELECT p.win,count(*) FILTER(WHERE related) AS removed_pairs,
+ count(*) FILTER(WHERE related AND j.stars>=4) AS removed_positives,
+ count(*) FILTER(WHERE j.stars>=4) AS positives
+FROM pool p LEFT JOIN (SELECT * FROM lab.judgment WHERE task='plot') j USING(win,uid,mid)
+GROUP BY p.win ORDER BY p.win;
+COMMIT;
+SELECT win,method,count(*) AS users,avg(ndcg) AS ndcg,sum(hits) AS hits,sum(series_hits) AS series_hits
+FROM lab.series_user WHERE NOT filter_series GROUP BY win,method ORDER BY win,method;
+SELECT * FROM lab.series_effect ORDER BY win,filter_series;

@@ -1,0 +1,3 @@
+\set live_vectors true
+\ir knowledge_retrieve.psql
+\ir knowledge.psql

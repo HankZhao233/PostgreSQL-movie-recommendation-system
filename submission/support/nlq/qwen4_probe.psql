@@ -1,0 +1,79 @@
+-- Qwen4 diagnostic. No permanent objects are created or replaced after rollback.
+\set ON_ERROR_STOP on
+\encoding UTF8
+BEGIN;
+\ir engine.sql
+\ir qwen4_guard.psql
+CREATE TEMP TABLE ref(id int, split text, question text, target text, slots jsonb, expected jsonb);
+\copy ref FROM 'nlq/gold.csv' CSV
+CREATE TEMP TABLE pairs(arch text,stage text,id int,q text,target text,slots jsonb,expected jsonb,pred text,prob float8,delta float8,retained int);
+\copy pairs FROM 'nlq/order-scores.csv' CSV
+INSERT INTO ref SELECT id,'order',q,target,slots,expected FROM pairs WHERE arch='set' AND stage='frozen';
+CREATE TEMP TABLE saved(section text,id int,question text,letter text,intent text,ms real,tokens int,tout int);
+\copy saved FROM 'nlq/qwen4-few.csv' CSV HEADER
+CREATE TEMP TABLE inputs(model text,section text,id int,question text,letter text,intent text,ms real,PRIMARY KEY(model,section,id));
+INSERT INTO inputs SELECT 'archived',section,id,question,letter,intent,ms FROM saved;
+CREATE TEMP TABLE fresh(section text,id int,question text,letter text,intent text,ms real,tokens int,digest text);
+\if :{?live}
+\copy ref FROM 'out/q4-new-key.csv' CSV
+\copy fresh FROM 'out/q4-contract.csv' CSV HEADER
+\else
+\copy ref FROM 'nlq/q4-new-key.csv' CSV
+\copy fresh FROM 'nlq/q4-contract.csv' CSV HEADER
+\endif
+INSERT INTO inputs SELECT 'contract',section,id,question,letter,intent,ms FROM fresh;
+TRUNCATE fresh;
+\if :{?live}
+\copy fresh FROM 'out/q4-eight.csv' CSV HEADER
+\else
+\copy fresh FROM 'nlq/q4-eight.csv' CSV HEADER
+\endif
+INSERT INTO inputs SELECT 'eight',section,id,question,letter,intent,ms FROM fresh;
+INSERT INTO inputs
+ SELECT 'cue',section,id,question,NULL,qa4.cue(question),NULL
+ FROM (SELECT DISTINCT section,id,question FROM inputs) q;
+DO $$ BEGIN
+ IF (SELECT count(DISTINCT question) FROM ref)<>210 OR (SELECT count(*) FROM ref)<>210
+    OR EXISTS (SELECT FROM (VALUES ('archived',174),('eight',210),('contract',210),('cue',210)) z(k,n)
+       WHERE (SELECT count(DISTINCT question) FROM inputs i WHERE i.model=z.k)<>z.n)
+    OR EXISTS (SELECT FROM inputs WHERE model='archived' AND section='new')
+ THEN RAISE EXCEPTION 'Incomplete question set or prediction file'; END IF;
+END $$;
+CREATE TEMP TABLE features AS
+ SELECT i.*,qa4.fields(question) AS fields,pg_temp.constraint_op(question) AS demanded,
+        pg_temp.unknown_region(question) AS unknown_region
+ FROM inputs i;
+CREATE TEMP TABLE plans AS
+ SELECT f.*,p.policy,
+   pg_temp.checked_op(f.intent,demanded,unknown_region,p.check_op,p.check_region) AS op
+ FROM features f CROSS JOIN (VALUES
+    ('plain',false,false),('intent',true,false),('region',false,true),('both',true,true)
+ ) p(policy,check_op,check_region);
+CREATE TEMP TABLE executed AS
+ SELECT p.*,x.stmt,x.ans FROM plans p CROSS JOIN LATERAL qa4.execute_plan(p.op,p.fields) x;
+CREATE TEMP TABLE scored AS
+ SELECT e.*,r.split,r.target,r.slots,
+  CASE WHEN r.target='reject' THEN e.stmt IS NULL ELSE e.stmt IS NOT NULL AND e.ans=r.expected END AS correct,
+  CASE WHEN r.target='reject' THEN e.stmt IS NULL ELSE e.stmt IS NOT NULL AND e.op=r.target AND e.fields=r.slots END AS exact
+ FROM executed e JOIN ref r ON e.id=r.id AND e.question=r.question
+   AND e.section=CASE WHEN r.split IN ('new','order') THEN r.split ELSE 'main' END;
+DO $$ BEGIN
+ IF (SELECT count(*) FROM inputs)*4<>(SELECT count(*) FROM scored) OR
+    EXISTS(SELECT FROM inputs i WHERE i.model<>'cue' AND i.intent IS DISTINCT FROM CASE WHEN i.letter~'^[A-H]$'
+    THEN (ARRAY['list','count','first','last','year','genre','country','reject'])[ascii(i.letter)-64] ELSE 'invalid' END)
+ THEN RAISE EXCEPTION 'Coverage or mapping error'; END IF;
+END $$;
+CREATE TEMP VIEW comparison AS
+ SELECT model,split,policy,count(*) AS n,count(*) FILTER(WHERE target<>'reject') AS answerable,
+  count(*) FILTER(WHERE target<>'reject' AND correct) AS answers,
+  count(*) FILTER(WHERE target='reject' AND correct) AS refusals,
+  count(*) FILTER(WHERE correct) AS correct,count(*) FILTER(WHERE exact) AS exact_plans,
+  count(*) FILTER(WHERE intent=target) AS raw_intents,
+  round(percentile_cont(0.5) WITHIN GROUP(ORDER BY ms)::numeric,1) AS median_ms
+ FROM scored GROUP BY model,split,policy;
+SELECT * FROM comparison WHERE split IN ('test','new') ORDER BY model,split,policy;
+SELECT model,split,policy,id,question,intent,op,target FROM scored WHERE NOT correct
+ AND policy IN ('plain','both') AND split IN ('test','new') ORDER BY model,split,policy,id;
+\copy (SELECT * FROM comparison ORDER BY model,split,policy) TO 'out/q4-comparison.csv' CSV HEADER
+\copy (SELECT model,split,policy,id,question,intent,demanded,unknown_region,op,fields,target,slots,correct,exact,stmt,ans FROM scored ORDER BY model,split,policy,id) TO 'out/q4-decisions.csv' CSV HEADER
+ROLLBACK;

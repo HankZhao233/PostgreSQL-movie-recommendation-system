@@ -1,0 +1,36 @@
+CREATE TEMP TABLE region(code text PRIMARY KEY, name text NOT NULL);
+\copy region FROM 'nlq/qwen4-regions.csv' CSV
+-- No access to gold plans during inference. A query has one operation and zero or more conditions.
+-- Existing scope rules handle negation first. An explicit grouping outranks counting.
+-- Strip date boundaries before deciding whether an extremum is requested.
+CREATE FUNCTION pg_temp.constraint_op(q text) RETURNS text LANGUAGE sql IMMUTABLE STRICT AS $$
+ WITH norm AS (
+   SELECT regexp_replace(q,'[0-9]{4}年?(及以前|及之后|及以后|及之前|及更早|及更晚|以前|以后|之前|之后|起)?','','g') AS s
+ )
+ SELECT CASE
+   WHEN s~'不按' THEN qa4.scoped(s)
+   WHEN s~'(按|分)(所有|全部|各个|各|每个|每种|不同)?(类型|题材)|类型分布|题材分布|各类|每种类型' THEN 'genre'
+   WHEN s~'(按|分)(出品)?(国家|国别|出品国)|各国|各个国家|每个国家|国家分布|出品国分布' THEN 'country'
+   WHEN s~'最早|最先|第一部|年份最小' THEN 'first'
+   WHEN s~'最晚|最新|最后|年份最大' THEN 'last'
+   WHEN s~'(按|分)(上映)?年份|按年|每年|逐年|各年|每一年|年份分布|年度分布' THEN 'year'
+ END FROM norm
+$$;
+-- A location outside the 11 supported regions must not disappear silently.
+-- Use longest surface forms: e.g. don't split a longer name into smaller country names.
+CREATE FUNCTION pg_temp.unknown_region(q text) RETURNS boolean LANGUAGE sql STABLE STRICT AS $$
+ SELECT EXISTS (
+   SELECT FROM pg_temp.region r
+   WHERE strpos(q,r.name)>0 AND r.name NOT IN (
+     SELECT name FROM pg_temp.region WHERE code IN ('CN','US','JP','FR','DE','GB','IN','KR','IT','ES','HK'))
+    AND NOT EXISTS(SELECT FROM pg_temp.region t WHERE length(t.name)>length(r.name)
+       AND strpos(t.name,r.name)>0 AND strpos(q,t.name)>0)
+ )
+$$;
+
+-- Never promote a model refusal into an executed query.
+CREATE FUNCTION pg_temp.checked_op(pred text,demanded text,unknown_region boolean,check_op boolean,check_region boolean)
+RETURNS text LANGUAGE sql IMMUTABLE AS $$
+ SELECT CASE WHEN pred IS NULL OR pred IN ('invalid','reject') OR (check_region AND unknown_region) THEN NULL
+             WHEN check_op AND demanded IS NOT NULL THEN demanded ELSE pred END
+$$;

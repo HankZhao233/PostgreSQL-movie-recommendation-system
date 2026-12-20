@@ -1,0 +1,9 @@
+\set ON_ERROR_STOP on
+\encoding UTF8
+\ir engine.sql
+CREATE TEMP TABLE requests(id int PRIMARY KEY,q text,method text,tau float8,pred text,p float8);
+\copy requests FROM 'out/qa4-demo-in.csv' CSV
+BEGIN READ ONLY;
+SET LOCAL statement_timeout='15s';
+\copy (SELECT b.id,b.q,b.pred,b.p,b.x,b.op,r.stmt,r.ans FROM (SELECT *,qa4.fields(q) x,CASE WHEN method='scope' THEN qa4.scoped(q) ELSE qa4.route(method,qa4.cue(q),pred,p,tau) END op FROM requests) b CROSS JOIN LATERAL qa4.execute_plan(b.op,b.x) r ORDER BY b.id) TO 'out/qa4-demo-out.csv' CSV HEADER
+COMMIT;
