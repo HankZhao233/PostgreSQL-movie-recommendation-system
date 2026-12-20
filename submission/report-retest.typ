@@ -877,7 +877,7 @@
   table.hline(stroke:0.7pt+navy),
 )
 #v(3pt)
-#key[运行方式]　在 #raw("support") 目录运行 #raw(".\pg\open.cmd") 启动独立实验库。首次启动导入 Assignment 4 的向量与 MovieLens 数据。用留存的预测和近邻复核问答结果时，无需加载大模型。完整命令、外部依赖与 AI 协助说明见#link(<reproduce>)[文末复现说明]。
+#key[运行方式]　在提交目录的 PowerShell 中启动独立数据库。#link(<try-rec>)[第 30 页]可替换观影记录，生成自己的十部推荐。#link(<try-qa>)[第 31 页]可直接用中文提问并查看 SQL。完整实验和外部依赖见#link(<reproduce>)[复现说明]。
 
 #v(3mm)
 #block(width:100%,stroke:(top:0.6pt+navy,bottom:0.45pt+line-color),inset:(y:7pt))[
@@ -893,6 +893,7 @@
     ..row([Task 2],[相似电影检索],[《寒战》前十名与两种距离的比较],<task-sim>),
     ..row([Task 3],[个性化推荐],[正负反馈、参数选择与冷启动],<task-rec>),
     ..row([Task 4],[自然语言查询],[两道指定题、十二道扩展题与模型对照],<task-qa>),
+    ..row([操作指南],[推荐与中文查询],[自定义片单、问句改写与模型切换],<try-rec>),
     ..row([复现说明],[实验步骤与资料来源],[命令、依赖、结果核对与 AI 协助],<reproduce>),
     ..row([附录 A],[SQL 与执行记录],[各项查询及中文问答的逐题结果],<append-sql>),
   )
@@ -1154,7 +1155,7 @@ HNSW 后的数字表示 #raw("ef_search")。以 40 为例，无年份限制时�
 #pagebreak(weak:true)
 #sources(part-c, ("sql/methods.sql", "pg/03_recommend.sql", "evidence/recommendations.csv"))
 = 基于正负反馈的个性化推荐 <task-rec>
-本章我们将从一位用户的四条观影记录出发，分析好评和差评如何改变排名，再用 MovieLens 的后续评分检验推荐效果，最后讨论新用户和新电影的冷启动问题。
+本章我们将从一位用户的四条观影记录出发，分析好评和差评如何改变排名，再用 MovieLens 的后续评分检验推荐效果，最后讨论新用户和新电影的冷启动问题。 #link(<try-rec>)[自定义片单见第 30 页。]
 
 == 从四条观影记录到十部推荐
 Task 2 只需输入一部电影。现在，用户既喜欢《黑暗骑士》，也喜欢《盗梦空间》。怎样结合两条线索，为他推荐十部没看过且互不重复的电影？
@@ -1812,7 +1813,7 @@ SQL 在每部候选片的全部 25 条好评上求窗口和，然后才筛选编
 #show heading.where(level:3):set text(size:12pt,fill:navy,font:serif-font)
 
 = 自然语言查询与 SQL 执行 <task-qa>
-本章我们将用四种方法把中文问题转成 SQL。先用 #link(<qa-fixed>)[固定句式] 回答指定题，再训练 #link(<qa-transformer>)[小型 Transformer] 识别不同问法，最后分别研究 #link(<qa-qwen>)[Qwen3 的知识增强] 和 #link(<qa-four>)[Qwen4 的提示词工程]，比较四种方法在同一批新题上的表现。
+本章我们将用四种方法把中文问题转成 SQL。先用 #link(<qa-fixed>)[固定句式] 回答指定题，再训练 #link(<qa-transformer>)[小型 Transformer] 识别不同问法，最后分别研究 #link(<qa-qwen>)[Qwen3 的知识增强] 和 #link(<qa-four>)[Qwen4 的提示词工程]，比较四种方法在同一批新题上的表现。 #link(<try-qa>)[查询示例见第 31 页。]
 
 == 固定句式与 SQL 模板 <qa-fixed>
 
@@ -2605,27 +2606,26 @@ python -B nlq/ask.py --mode qwen4few "逐年数一数冯小刚执导且葛优出
 
 中文查询中，Qwen3 的近邻投票能纠正操作，却未必改变答案。八示例 Qwen4 系统原先答对 70 题中的 66 题。检查操作和地区后，原题复测达到 70/70。评测时应分别核对模型选项、SQL 条件与最终结果。
 
-=== 复现步骤
-在报告目录用 PowerShell 执行前两行，出现 psql 提示符后执行其余各行。启动器在配套目录中读取 #raw("assignment4/movie_vectors_mpnet768.csv") 与 #raw("support/study/ml-latest-small.zip")。原工作目录的启动器从桌面 #raw("DB assignment") 读取同一向量文件。
+=== 完整实验与结果核对
+如果只想给自己推荐电影或输入中文问题，可直接进入#link(<try-rec>)[第 30 页的推荐示例]或#link(<try-qa>)[第 31 页的中文查询]。以下步骤用于重算报告中的排名与评测指标。
 
+#key[PowerShell]　在包含 #raw("report.pdf") 的提交目录打开终端。先按#link(<try-start>)[环境说明]安装 PostgreSQL 和 pgvector。首次启动会读取 #raw("assignment4/") 下的向量与 #raw("support/study/") 下的 MovieLens 数据，导入同一批电影两遍。
 #codeblock(```
 Set-Location -LiteralPath .\support
 .\pg\open.cmd
+```)
+
+#key[psql]　出现数据库提示符后，逐行运行下列命令。第一行包含 400 组共评参数的搜索，等待提示符重新出现再继续。最后一行只在首次建立混排实验表时运行。
+#codeblock(```
 \i pg/main.psql
 \i pg/verify.psql
 \i pg/user_cold.psql
-\i pg/10_qa.sql
-\q
+\i pg/08_slots.sql
 ```)
 
-启动器首次运行时导入同一批数据两遍。主脚本检查前三项任务、在早期数据上选参并将复核结果导出到 #raw("out/")。下表中的扩展脚本在退出前用 psql 执行。
+第 1 行重算 Task 1 至 3 的主实验，方法对照与配对差值分别见 `out/sql-methods.csv` 和 `out/sql-effects.csv`。第 2 行核对存档，预期只有 `same` 一组。第 3 行复现用户冷启动，差值见 `out/user-cold-diff.csv`。第 4 行在终端显示混排结果，重看时执行 `TABLE lab.mix_summary;`。
 
-第 4 章的模型实验各用独立会话。退出 psql 后，在 #raw("support") 目录按 #raw("nlq/README.md") 操作。以下两行分别复核原提示词对照与第 4.4.3 节的复测，均使用已保存的预测，无需启动大模型。
-
-#codeblock(```
-.\pg\open.cmd -Files nlq/qwen4.psql
-.\pg\open.cmd -Files nlq/qwen4_probe.psql
-```)
+下表列出可选实验。在 psql 中用 #raw("\\i pg/文件名") 执行，完成后用 #raw("\\q") 退出。Task 4 的各组复测另开会话，命令见#link(<try-qa>)[第 31 页]。
 
 #labelcap[表 43][扩展实验的脚本及依赖。]
 #block(breakable:false,above:3pt,below:5pt)[
@@ -2669,6 +2669,134 @@ Set-Location -LiteralPath .\support
 #link("https://huggingface.co/sentence-transformers/all-mpnet-base-v2")[all-mpnet-base-v2].
 六条英文百科来源编号列于第 1.3 节。
 ]
+
+#pagebreak(weak:true)
+#sources([操作指南　·　个性化推荐], ("pg/open.cmd","sql/methods.sql","pg/03_recommend.sql","pg/04_threshold.sql","pg/user_cold.psql"))
+#text(size:17pt,weight:"bold",fill:navy)[Task 3　复现推荐与自定义片单] <try-rec>
+
+#link(<try-qa>)[只做中文查询可直接跳到下一页。] 本页示例不需要训练模型，也不需要先跑参数搜索。
+
+=== 1　启动实验库 <try-start>
+在 Windows 上安装 PostgreSQL 18 和 pgvector，将 PostgreSQL 的 bin 目录加入 PATH。从 GitHub 克隆时需安装 Git LFS，在仓库根目录执行 `git lfs pull`。在含 `report.pdf` 的 `submission` 目录打开 PowerShell，执行以下两行。
+
+#codeblock(```
+Set-Location -LiteralPath .\support
+.\pg\open.cmd
+```)
+
+首次启动会建表并导入两次。出现 #raw("postgres=>") 或 #raw("postgres=#") 后，在同一窗口输入下列命令。此时运行的是 psql。若结果分屏，按空格翻页，按 #raw("q") 结束翻页。
+
+=== 2　复现表 22，查找自己的电影
+#codeblock(```
+SELECT * FROM p2.recommend(-1);
+SELECT mid, title, yr FROM p2.display WHERE title ILIKE '%寒战%';
+```)
+第一行返回十部电影，首位是 #emph[The Departed]。#raw("pos") 是名次，#raw("route") 是推荐来源，#raw("score") 为正分 #raw("support") 减去扣分 #raw("penalty")。将 $-1$ 换成 $-2$ 可查看无历史用户的热门榜。第二行只需替换两个百分号之间的片名，按年份确认编号。2012 年的《寒战》为 6208。
+
+=== 3　用自己的反馈生成推荐
+下例可在 psql 中直接运行 `\i pg/try_recommend.sql`，也可以逐行执行。临时创建用户 $-6$，依次填入用户编号、电影编号和评价。$1$ 表示喜欢，$0$ 表示看过，$-1$ 表示不喜欢。97 和 1037 是两部好评片，100 和 1026 只标记为看过。换成自己的编号时，每部只填一次。修改最后一部电影时，记得同步修改 #raw("UPDATE") 中的编号。
+
+#codeblock(```
+BEGIN;
+INSERT INTO p2.viewer(uid,src,ext) VALUES (-6,'demo','exercise');
+INSERT INTO p2.feedback(uid,mid,sign) VALUES
+  (-6,97,1), (-6,1037,1), (-6,100,0), (-6,1026,0);
+SELECT pos, title, score, penalty FROM p2.recommend(-6) ORDER BY pos;
+UPDATE p2.feedback SET sign=-1 WHERE uid=-6 AND mid=1026;
+SELECT pos, title, score, penalty FROM p2.recommend(-6) ORDER BY pos;
+ROLLBACK;
+```)
+
+#key[预期结果]　把《海底总动员》（1026）从看过改为差评后，《搏击俱乐部》从第二降到第三，《黑暗骑士崛起》升到第二。#raw("ROLLBACK") 撤销本次测试，可重新执行整段。若中途报错，先单独执行 #raw("ROLLBACK;")。
+
+=== 4　自己调整差评权重
+#raw("p2.recommend") 的前五个参数依次为用户编号、剧情留位数、平滑参数 $alpha$、差评系数上限 $L$ 和收缩参数 $b$。固定前四项，只把 $b$ 从 16 改为 17，观察两部电影的名次。
+
+#codeblock(```
+SELECT v.b, r.pos, r.title, r.score
+FROM (VALUES (16), (17)) AS v(b)
+CROSS JOIN LATERAL p2.recommend(-1, 1, 10, 0.5, v.b) AS r
+WHERE r.mid IN (2570, 1017) ORDER BY v.b, r.pos;
+```)
+用户 $-1$ 有一条差评，故 $lambda=0.5/(1+b)$。当 $b=16$ 时，$lambda approx 0.02941$，略高于#sec-ref(<penalty-crossing>)的临界值 0.02931，《黑暗骑士崛起》排第二。改为 17 后，$lambda approx 0.02778$，《搏击俱乐部》回到第二。把 16、17 换成其他非负数即可继续比较。
+
+=== 5　复核排名反转与冷启动
+在 psql 中输入下列命令。第一行计算表 8 中两部电影换位的临界系数，第二行比较用户历史长短对推荐效果的影响。完整参数实验见#link(<reproduce>)[上一页]。
+#codeblock(```
+\i pg/04_threshold.sql
+\i pg/user_cold.psql
+```)
+=== 6　用 DataGrip 执行 SQL（可选）
+#note[如用 DataGrip，在 PowerShell 启动时将第二行改成 `.\pg\open.cmd -ShowLogin`。保持窗口打开，按终端显示的端口、用户名和密码连接本机 postgres 库，在 Schemas 中勾选 p2 和 lab。只在控制台运行 SQL，带反斜杠的命令留在 psql 中执行。在同一控制台内完整执行事务。先断开 DataGrip，再在 psql 中输入 `\q` 关闭实验库。]
+
+#pagebreak(weak:true)
+#sources([操作指南　·　中文查询], ("pg/10_qa.sql","nlq/ask.py","nlq/engine.sql","nlq/README.md","nlq/qwen4_probe.psql"))
+#text(size:17pt,weight:"bold",fill:navy)[Task 4　中文提问与模型复测] <try-qa>
+
+=== 1　直接用中文查询
+按#link(<try-start>)[上一页第 1 步]进入 psql。若已经进入，直接执行下列命令。第一行创建 #raw("lab.ask") 并运行 14 道基础题，第二行列出可仿写的问句。只用固定句式时无需安装 Python。
+
+#codeblock(```
+\i pg/10_qa.sql
+SELECT qid, question FROM lab.questions ORDER BY qid;
+SELECT * FROM lab.ask('中国最早的一部电影');
+SELECT * FROM lab.ask('葛优在冯小刚导演的哪些电影里出演过');
+SELECT * FROM lab.ask('2012年美国科幻电影有多少部');
+SELECT * FROM lab.ask('2013年美国科幻电影有多少部');
+SELECT * FROM lab.ask('按年份统计2024年至2025年中国电影数量');
+```)
+
+每次查询返回两列。#raw("query_text") 是实际执行的 SQL，#raw("answer") 是结果。第一道指定题应返回 1913 年的《难夫难妻》，第二道应返回《天下无贼》《非诚勿扰》和《私人订制》。把美国科幻片的年份从 2012 改成 2013，数量从 17 部变为 18 部。最后一句按年分组，2024 年和 2025 年分别为 1 部和 5 部。
+
+#key[自行改写]　保留单引号和分号，替换其中的年份、国家或类型。固定句式不匹配时可从 #raw("lab.questions") 选一个相近的模板。若要换说法，继续第 2 步。
+
+=== 2　用小型 Transformer 提问
+先在 psql 中输入 `\q` 并回车，等待实验库关闭。回到 #raw("support") 目录的 PowerShell，运行下列命令。第一行仅在当前 Python 环境缺少 PyTorch 时执行。
+
+#codeblock(```
+python -m pip install torch
+python -B nlq/ask.py "冯小刚掌镜、葛优参演的片子能报下名字吗"
+```)
+替换双引号中的问句即可。脚本会自行启停数据库，依次显示模型判断、筛选条件、SQL 和结果。示例应返回三部电影。默认最多展示 12 行，完整结果保存在 #raw("out/qa4-demo-out.csv")，下次提问会覆盖。核对筛选条件，词表外的地名可能被忽略。
+
+=== 3　切换模型
+在 PowerShell 中运行。首次使用 Qwen3 时，依次安装依赖、下载主干并建立例句库。看到 480 种问法后可用 `qkb` 提问。最后一行单独测试 Qwen4，需先在本机 Basalt 加载原版 `qwen4`，默认端口为 18080。
+
+#codeblock(```
+python -m pip install torch transformers==4.57.6 requests safetensors
+python -B nlq/fetch_qwen.py
+python -B nlq/knowledge_vectors.py
+python -B nlq/ask.py --mode qkb "数一下日本2017年的动画电影"
+python -B nlq/ask.py --mode qwen4checked "巴西2020年的电影一共多少部"
+```)
+日本动画片的查询结果为 8 部。巴西超出可筛选范围，启用地区校验后应拒答。
+
+=== 4　复核报告中的成绩
+在 PowerShell 中逐行运行。脚本读取留存的预测和近邻，重新生成并执行 SQL，无需下载模型。输出文件都在 #raw("support/out/") 下。
+
+#codeblock(```
+.\pg\open.cmd -Files nlq/run.psql
+.\pg\open.cmd -Files nlq/order.psql
+.\pg\open.cmd -Files nlq/qwen.psql
+.\pg\open.cmd -Files nlq/knowledge.psql
+.\pg\open.cmd -Files nlq/qwen4.psql
+.\pg\open.cmd -Files nlq/qwen4_probe.psql
+```)
+#labelcap[表 44][各脚本按上方顺序输出的结果。测试集的总正确数含正确拒答。]
+#table(
+ columns:(1fr,1.34fr,1.6fr),align:left,stroke:none,inset:(x:4pt,y:2.8pt),
+ table.hline(stroke:0.7pt + slate),
+ table.header([#thead[复核对象]],[#thead[文件名]],[#thead[核对项]]),
+ table.hline(stroke:0.42pt + line-color),
+ [小型 Transformer],[`qa4-metrics.csv`],[test，pos，tuned，60/70],
+ [词序实验],[`qa4-order.csv`],[pos，paired，整对正确 9/24],
+ [Qwen3 分类层],[`qa4-qwen-metrics.csv`],[test，qmean，tuned，59/70],
+ [Qwen3 知识增强],[`qa4-kb-summary.csv`],[form25，59/70],
+ [Qwen4 提示词],[`qa4-qwen4-metrics.csv`],[test，零示例 64，八示例 66],
+ [两项 SQL 校验],[`q4-comparison.csv`],[原题 66/70，复测 70/70],
+ table.hline(stroke:0.55pt + slate),
+)
+#note[在 #raw("q4-comparison.csv") 中筛选 #raw("model=archived")、#raw("split=test")，对照 #raw("correct") 列。原系统 #raw("plain") 为 66，两项校验 #raw("both") 为 70。逐题对照见 #raw("q4-decisions.csv")，重训步骤见 #raw("nlq/README.md")。]
 
 #set par(leading:0.5em,spacing:0.68em)
 #pagebreak(weak:true)
